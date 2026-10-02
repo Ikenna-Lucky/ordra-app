@@ -1,0 +1,40 @@
+import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
+import { AccessGuard } from '../access/access.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { tenantContextFromRequest } from '../tenancy/request-context';
+import { CreateBranchDto } from './dto/create-branch.dto';
+import { CreateWarehouseDto } from './dto/create-warehouse.dto';
+import { ProvisionTenantDto } from './dto/provision-tenant.dto';
+import { TenantsService } from './tenants.service';
+
+@Controller('tenants')
+export class TenantsController {
+  constructor(private readonly tenants: TenantsService) {}
+
+  @Post('provision')
+  provisionTenant(@Body() dto: ProvisionTenantDto) {
+    return this.tenants.provisionTenant(dto);
+  }
+
+  @Get('current/structure')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  getStructure(@Req() request: Request) {
+    return this.tenants.getStructure(tenantContextFromRequest(request));
+  }
+
+  @Post('current/branches')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  createBranch(@Req() request: Request, @Body() dto: CreateBranchDto) {
+    return this.tenants.createBranch(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('current/warehouses')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  createWarehouse(@Req() request: Request, @Body() dto: CreateWarehouseDto) {
+    return this.tenants.createWarehouse(tenantContextFromRequest(request), dto);
+  }
+}

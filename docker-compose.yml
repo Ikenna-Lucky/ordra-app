@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ordra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ordra
+      POSTGRES_PASSWORD: ordra_dev_password
+      POSTGRES_DB: ordra_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - ordra_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ordra -d ordra_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    container_name: ordra-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ordra_postgres_data:

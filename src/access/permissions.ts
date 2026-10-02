@@ -1,0 +1,44 @@
+export const ORDRA_PERMISSIONS = [
+  {
+    key: 'tenant.structure.manage',
+    description: 'Manage tenant branches, warehouses and operating structure.'
+  },
+  {
+    key: 'identity.members.manage',
+    description: 'Invite users, manage tenant memberships and assign access scopes.'
+  },
+  {
+    key: 'access.roles.read',
+    description: 'View roles and permissions.'
+  },
+  {
+    key: 'access.roles.manage',
+    description: 'Create roles and assign permissions.'
+  },
+  {
+    key: 'audit.events.read',
+    description: 'View tenant audit events.'
+  },
+  {
+    key: 'inventory.read',
+    description: 'View inventory and warehouse availability.'
+  },
+  {
+    key: 'inventory.manage',
+    description: 'Manage stock movements, adjustments, holds and transfers.'
+  },
+  {
+    key: 'sales.orders.manage',
+    description: 'Create and manage sales orders.'
+  },
+  {
+    key: 'sales.orders.approve',
+    description: 'Approve sales orders and commercial exceptions.'
+  },
+  {
+    key: 'finance.ledger.manage',
+    description: 'Manage journals, postings, payments and finance controls.'
+  }
+] as const;
+
+export type OrdraPermissionKey = (typeof ORDRA_PERMISSIONS)[number]['key'];

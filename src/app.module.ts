@@ -1,0 +1,44 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { LoggerModule } from 'nestjs-pino';
+import { AccessModule } from './access/access.module';
+import { AuditModule } from './audit/audit.module';
+import { appConfigValidation } from './config/app-config.validation';
+import { DatabaseModule } from './database/database.module';
+import { HealthModule } from './health/health.module';
+import { IdentityModule } from './identity/identity.module';
+import { IdempotencyModule } from './idempotency/idempotency.module';
+import { TenantsModule } from './tenants/tenants.module';
+import { TenancyModule } from './tenancy/tenancy.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validate: appConfigValidation
+    }),
+    LoggerModule.forRoot({
+      pinoHttp: {
+        level: process.env.LOG_LEVEL ?? 'info',
+        transport:
+          process.env.NODE_ENV === 'development'
+            ? {
+                target: 'pino-pretty',
+                options: {
+                  singleLine: true
+                }
+              }
+            : undefined
+      }
+    }),
+    DatabaseModule,
+    HealthModule,
+    TenancyModule,
+    AccessModule,
+    TenantsModule,
+    IdentityModule,
+    AuditModule,
+    IdempotencyModule
+  ]
+})
+export class AppModule {}
