@@ -14,7 +14,7 @@ async function bootstrap() {
   app.use(helmet());
   app.enableCors({
     origin: true,
-    credentials: true
+    credentials: true,
   });
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new HttpExceptionFilter());
@@ -22,8 +22,8 @@ async function bootstrap() {
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
-      transform: true
-    })
+      transform: true,
+    }),
   );
 
   const port = config.getOrThrow<number>('PORT');

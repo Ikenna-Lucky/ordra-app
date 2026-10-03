@@ -12,7 +12,7 @@ export class HealthController {
     return {
       status: 'ok',
       service: 'ordra-api',
-      checkedAt: new Date().toISOString()
+      checkedAt: new Date().toISOString(),
     };
   }
 }

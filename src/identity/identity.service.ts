@@ -9,7 +9,7 @@ import { InviteMemberDto } from './dto/invite-member.dto';
 export class IdentityService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
   ) {}
 
   async listMembers(context: TenantContext) {
@@ -19,9 +19,9 @@ export class IdentityService {
         user: true,
         roles: { include: { role: true } },
         branchScopes: { include: { branch: true } },
-        warehouseScopes: { include: { warehouse: true } }
+        warehouseScopes: { include: { warehouse: true } },
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
     });
   }
 
@@ -35,8 +35,8 @@ export class IdentityService {
         update: { displayName: dto.displayName },
         create: {
           email: dto.email.toLowerCase(),
-          displayName: dto.displayName
-        }
+          displayName: dto.displayName,
+        },
       });
 
       const membership = await tx.membership.create({
@@ -45,19 +45,19 @@ export class IdentityService {
           userId: user.id,
           status: 'INVITED',
           roles: {
-            create: (dto.roleIds ?? []).map((roleId) => ({ roleId }))
+            create: (dto.roleIds ?? []).map((roleId) => ({ roleId })),
           },
           branchScopes: {
-            create: (dto.branchIds ?? []).map((branchId) => ({ branchId }))
+            create: (dto.branchIds ?? []).map((branchId) => ({ branchId })),
           },
           warehouseScopes: {
-            create: (dto.warehouseIds ?? []).map((warehouseId) => ({ warehouseId }))
-          }
+            create: (dto.warehouseIds ?? []).map((warehouseId) => ({ warehouseId })),
+          },
         },
         include: {
           user: true,
-          roles: { include: { role: true } }
-        }
+          roles: { include: { role: true } },
+        },
       });
 
       await tx.auditEvent.create({
@@ -67,8 +67,8 @@ export class IdentityService {
           action: 'MEMBER_INVITED',
           entityType: 'Membership',
           entityId: membership.id,
-          metadata: { email: membership.user.email }
-        }
+          metadata: { email: membership.user.email },
+        },
       });
 
       return membership;
@@ -81,17 +81,17 @@ export class IdentityService {
     const membership = await this.prisma.membership.update({
       where: {
         id: membershipId,
-        tenantId: context.tenantId
+        tenantId: context.tenantId,
       },
       data: { status: 'ACTIVE' },
-      include: { user: true }
+      include: { user: true },
     });
 
     await this.audit.record(context, {
       action: 'MEMBER_ACTIVATED',
       entityType: 'Membership',
       entityId: membership.id,
-      metadata: { email: membership.user.email }
+      metadata: { email: membership.user.email },
     });
 
     return membership;
@@ -105,21 +105,21 @@ export class IdentityService {
       where: {
         membershipId_roleId: {
           membershipId,
-          roleId: dto.roleId
-        }
+          roleId: dto.roleId,
+        },
       },
       update: {},
       create: {
         membershipId,
-        roleId: dto.roleId
-      }
+        roleId: dto.roleId,
+      },
     });
 
     await this.audit.record(context, {
       action: 'MEMBER_ROLE_ASSIGNED',
       entityType: 'Membership',
       entityId: membershipId,
-      metadata: { roleId: dto.roleId }
+      metadata: { roleId: dto.roleId },
     });
 
     return assignment;
@@ -127,7 +127,7 @@ export class IdentityService {
 
   private async assertMembership(context: TenantContext, membershipId: string) {
     const membership = await this.prisma.membership.findFirst({
-      where: { id: membershipId, tenantId: context.tenantId }
+      where: { id: membershipId, tenantId: context.tenantId },
     });
 
     if (!membership) {
@@ -139,7 +139,7 @@ export class IdentityService {
 
   private async assertRole(context: TenantContext, roleId: string) {
     const role = await this.prisma.role.findFirst({
-      where: { id: roleId, tenantId: context.tenantId }
+      where: { id: roleId, tenantId: context.tenantId },
     });
 
     if (!role) {
@@ -152,11 +152,11 @@ export class IdentityService {
   private async validateTenantScopes(
     context: TenantContext,
     branchIds: string[],
-    warehouseIds: string[]
+    warehouseIds: string[],
   ) {
     if (branchIds.length > 0) {
       const branchCount = await this.prisma.branch.count({
-        where: { tenantId: context.tenantId, id: { in: branchIds } }
+        where: { tenantId: context.tenantId, id: { in: branchIds } },
       });
 
       if (branchCount !== new Set(branchIds).size) {
@@ -166,7 +166,7 @@ export class IdentityService {
 
     if (warehouseIds.length > 0) {
       const warehouseCount = await this.prisma.warehouse.count({
-        where: { tenantId: context.tenantId, id: { in: warehouseIds } }
+        where: { tenantId: context.tenantId, id: { in: warehouseIds } },
       });
 
       if (warehouseCount !== new Set(warehouseIds).size) {
@@ -181,7 +181,7 @@ export class IdentityService {
     }
 
     const roleCount = await this.prisma.role.count({
-      where: { tenantId: context.tenantId, id: { in: roleIds } }
+      where: { tenantId: context.tenantId, id: { in: roleIds } },
     });
 
     if (roleCount !== new Set(roleIds).size) {

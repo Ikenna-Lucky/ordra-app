@@ -3,7 +3,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
-  UnauthorizedException
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
@@ -16,13 +16,13 @@ import { OrdraPermissionKey } from './permissions';
 export class AccessGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly auth: AuthService
+    private readonly auth: AuthService,
   ) {}
 
   async canActivate(context: ExecutionContext) {
     const requiredPermission = this.reflector.getAllAndOverride<OrdraPermissionKey>(
       REQUIRED_PERMISSION_KEY,
-      [context.getHandler(), context.getClass()]
+      [context.getHandler(), context.getClass()],
     );
 
     if (!requiredPermission) {
@@ -31,7 +31,7 @@ export class AccessGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<Request>() as AuthenticatedRequest;
     const session = await this.auth.findActiveSessionFromAuthorizationHeader(
-      request.headers.authorization
+      request.headers.authorization,
     );
 
     if (!session) {
@@ -42,13 +42,13 @@ export class AccessGuard implements CanActivate {
       sessionId: session.id,
       tenantId: session.tenantId,
       userId: session.userId,
-      membershipId: session.membershipId
+      membershipId: session.membershipId,
     };
 
     const hasPermission = session.membership.roles.some(
       ({ role }) =>
         role.tenantId === session.tenantId &&
-        role.permissions.some(({ permission }) => permission.key === requiredPermission)
+        role.permissions.some(({ permission }) => permission.key === requiredPermission),
     );
 
     if (!hasPermission) {

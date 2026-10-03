@@ -18,7 +18,7 @@ export class TenancyService {
       tenantId: context.tenantId,
       branchId: context.branchId,
       warehouseId: context.warehouseId,
-      userId: context.userId
+      userId: context.userId,
     };
   }
 }

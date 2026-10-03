@@ -12,6 +12,13 @@ This is the first backend foundation. It includes:
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
+- Master data foundation for units, product categories, products, customers and suppliers.
+- Commercial and finance setup data for chart accounts, tax codes, bank accounts and price lists.
+- Inventory foundation for stock balances, movement history, availability and opening/adjustment postings.
+- Stock reservation and release workflow with transactional reserved quantity updates.
+- Warehouse transfer workflow for requested, dispatched and received stock movements.
+- Quarantine/hold workflow for stock inspection or issue resolution.
+- Stock count workflow for snapshotting warehouse quantities, recording physical counts and posting variances.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -46,6 +53,42 @@ npm run start:dev
 - `POST /api/identity/members` invites a tenant member.
 - `PATCH /api/identity/members/:membershipId/activate` activates a member.
 - `POST /api/identity/members/:membershipId/roles` assigns a role.
+- `GET /api/master-data/units` lists units of measure.
+- `POST /api/master-data/units` creates a unit of measure.
+- `GET /api/master-data/product-categories` lists product categories.
+- `POST /api/master-data/product-categories` creates a product category.
+- `GET /api/master-data/products` lists products.
+- `POST /api/master-data/products` creates a product.
+- `GET /api/master-data/customers` lists customers.
+- `POST /api/master-data/customers` creates a customer.
+- `GET /api/master-data/suppliers` lists suppliers.
+- `POST /api/master-data/suppliers` creates a supplier.
+- `GET /api/master-data/chart-accounts` lists chart accounts.
+- `POST /api/master-data/chart-accounts` creates a chart account.
+- `GET /api/master-data/tax-codes` lists tax codes.
+- `POST /api/master-data/tax-codes` creates a tax code.
+- `GET /api/master-data/bank-accounts` lists bank accounts.
+- `POST /api/master-data/bank-accounts` creates a bank account.
+- `GET /api/master-data/price-lists` lists price lists and items.
+- `POST /api/master-data/price-lists` creates a price list.
+- `POST /api/master-data/price-lists/:priceListId/items` creates a price list item.
+- `GET /api/inventory/availability` lists stock balances with available quantity.
+- `GET /api/inventory/products/:productId/stock-card` lists product stock movements.
+- `POST /api/inventory/adjustments` posts an opening stock or adjustment movement.
+- `GET /api/inventory/reservations` lists stock reservations.
+- `POST /api/inventory/reservations` reserves available stock.
+- `POST /api/inventory/reservations/:reservationId/release` releases reserved stock.
+- `GET /api/inventory/transfers` lists warehouse transfers.
+- `POST /api/inventory/transfers` creates a warehouse transfer.
+- `POST /api/inventory/transfers/:transferId/dispatch` dispatches transfer stock from source warehouse.
+- `POST /api/inventory/transfers/:transferId/receive` receives transfer stock into destination warehouse.
+- `POST /api/inventory/quarantine` moves available stock into quarantine.
+- `POST /api/inventory/quarantine/release` releases quarantined stock back to availability.
+- `GET /api/inventory/counts` lists stock counts and count lines.
+- `POST /api/inventory/counts` creates a stock count from product snapshots in a warehouse.
+- `PATCH /api/inventory/counts/:countId/lines/:lineId` records a physical quantity and variance.
+- `POST /api/inventory/counts/:countId/submit` submits a completed count for posting.
+- `POST /api/inventory/counts/:countId/post` posts stock count variances as adjustment movements.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

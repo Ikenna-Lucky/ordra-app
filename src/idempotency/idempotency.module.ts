@@ -3,6 +3,6 @@ import { IdempotencyService } from './idempotency.service';
 
 @Module({
   providers: [IdempotencyService],
-  exports: [IdempotencyService]
+  exports: [IdempotencyService],
 })
 export class IdempotencyModule {}

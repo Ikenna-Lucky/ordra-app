@@ -9,6 +9,8 @@ import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
+import { InventoryModule } from './inventory/inventory.module';
+import { MasterDataModule } from './master-data/master-data.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
 
@@ -16,7 +18,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      validate: appConfigValidation
+      validate: appConfigValidation,
     }),
     LoggerModule.forRoot({
       pinoHttp: {
@@ -26,11 +28,11 @@ import { TenancyModule } from './tenancy/tenancy.module';
             ? {
                 target: 'pino-pretty',
                 options: {
-                  singleLine: true
-                }
+                  singleLine: true,
+                },
               }
-            : undefined
-      }
+            : undefined,
+      },
     }),
     DatabaseModule,
     HealthModule,
@@ -39,8 +41,10 @@ import { TenancyModule } from './tenancy/tenancy.module';
     AccessModule,
     TenantsModule,
     IdentityModule,
+    MasterDataModule,
+    InventoryModule,
     AuditModule,
-    IdempotencyModule
-  ]
+    IdempotencyModule,
+  ],
 })
 export class AppModule {}

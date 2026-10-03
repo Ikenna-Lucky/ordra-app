@@ -9,6 +9,6 @@ import { IdentityService } from './identity.service';
   imports: [AccessModule, AuditModule, AuthModule],
   controllers: [IdentityController],
   providers: [IdentityService],
-  exports: [IdentityService]
+  exports: [IdentityService],
 })
 export class IdentityModule {}
