@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CustomerPaymentMethod,
   PartnerType,
   Prisma,
+  InvoicePaymentStatus,
   ReturnStatus,
   ReturnType,
   SalesOrderApprovalDecision,
@@ -19,7 +21,11 @@ import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
+import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
+import { SalesReportQueryDto } from './dto/sales-report-query.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -33,6 +39,13 @@ type ReservationContext = {
   balance: StockBalance;
   requiredQty: Prisma.Decimal;
   availableQty: Prisma.Decimal;
+};
+type SalesReportDateRange = {
+  createdAt?: Prisma.DateTimeFilter;
+  postedAt?: Prisma.DateTimeFilter;
+  invoiceDate?: Prisma.DateTimeFilter;
+  paymentDate?: Prisma.DateTimeFilter;
+  creditNoteDate?: Prisma.DateTimeFilter;
 };
 
 @Injectable()
@@ -75,6 +88,229 @@ export class SalesService {
     return order;
   }
 
+  async getSalesControlSummary(context: TenantContext, query: SalesReportQueryDto) {
+    const range = this.buildDateRange(query);
+
+    const [
+      orderCount,
+      pendingApprovalCount,
+      approvedAwaitingReservationCount,
+      dispatchCount,
+      invoiceTotals,
+      paymentTotals,
+      creditNoteTotals,
+      openInvoiceCount,
+      overdueInvoiceCount,
+      returnCount,
+    ] = await Promise.all([
+      this.prisma.salesOrder.count({
+        where: { tenantId: context.tenantId, createdAt: range.createdAt },
+      }),
+      this.prisma.salesOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          status: SalesOrderStatus.AWAITING_APPROVAL,
+          createdAt: range.createdAt,
+        },
+      }),
+      this.prisma.salesOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          status: SalesOrderStatus.APPROVED,
+          reservationStatus: SalesOrderReservationStatus.NOT_RESERVED,
+          createdAt: range.createdAt,
+        },
+      }),
+      this.prisma.dispatch.count({
+        where: { tenantId: context.tenantId, postedAt: range.postedAt },
+      }),
+      this.prisma.invoice.aggregate({
+        where: { tenantId: context.tenantId, invoiceDate: range.invoiceDate },
+        _sum: { grandTotalMinor: true, outstandingMinor: true },
+      }),
+      this.prisma.customerPayment.aggregate({
+        where: { tenantId: context.tenantId, paymentDate: range.paymentDate },
+        _sum: { amountMinor: true },
+      }),
+      this.prisma.creditNote.aggregate({
+        where: { tenantId: context.tenantId, creditNoteDate: range.creditNoteDate },
+        _sum: { grandTotalMinor: true },
+      }),
+      this.prisma.invoice.count({
+        where: {
+          tenantId: context.tenantId,
+          outstandingMinor: { gt: 0 },
+          status: { notIn: ['CANCELLED', 'REVERSED'] },
+        },
+      }),
+      this.prisma.invoice.count({
+        where: {
+          tenantId: context.tenantId,
+          outstandingMinor: { gt: 0 },
+          dueDate: { lt: query.asOfDate ? new Date(query.asOfDate) : new Date() },
+          status: { notIn: ['CANCELLED', 'REVERSED'] },
+        },
+      }),
+      this.prisma.return.count({
+        where: { tenantId: context.tenantId, createdAt: range.createdAt },
+      }),
+    ]);
+
+    const invoicedMinor = invoiceTotals._sum.grandTotalMinor ?? 0;
+    const creditedMinor = creditNoteTotals._sum.grandTotalMinor ?? 0;
+
+    return {
+      period: this.reportPeriod(query),
+      orderCount,
+      pendingApprovalCount,
+      approvedAwaitingReservationCount,
+      dispatchCount,
+      returnCount,
+      invoicedMinor,
+      creditedMinor,
+      netSalesMinor: invoicedMinor - creditedMinor,
+      paymentReceivedMinor: paymentTotals._sum.amountMinor ?? 0,
+      invoiceOutstandingMinor: invoiceTotals._sum.outstandingMinor ?? 0,
+      openInvoiceCount,
+      overdueInvoiceCount,
+    };
+  }
+
+  async getReceivablesAging(context: TenantContext, query: SalesReportQueryDto) {
+    const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
+    const invoices = await this.prisma.invoice.findMany({
+      where: {
+        tenantId: context.tenantId,
+        outstandingMinor: { gt: 0 },
+        status: { notIn: ['CANCELLED', 'REVERSED'] },
+      },
+      include: { customer: true },
+      orderBy: [{ dueDate: 'asc' }, { invoiceDate: 'asc' }],
+    });
+
+    const buckets = {
+      currentMinor: 0,
+      days1To30Minor: 0,
+      days31To60Minor: 0,
+      days61To90Minor: 0,
+      over90Minor: 0,
+    };
+
+    const invoicesWithAge = invoices.map((invoice) => {
+      const daysOverdue = Math.max(0, this.daysBetween(invoice.dueDate, asOfDate));
+      this.addToAgingBucket(buckets, daysOverdue, invoice.outstandingMinor);
+
+      return {
+        invoiceId: invoice.id,
+        reference: invoice.reference,
+        customerId: invoice.customerId,
+        customerName: invoice.customer.name,
+        invoiceDate: invoice.invoiceDate,
+        dueDate: invoice.dueDate,
+        currencyCode: invoice.currencyCode,
+        outstandingMinor: invoice.outstandingMinor,
+        daysOverdue,
+        paymentStatus: invoice.paymentStatus,
+      };
+    });
+
+    return {
+      asOfDate,
+      ...buckets,
+      totalOutstandingMinor: invoicesWithAge.reduce(
+        (total, invoice) => total + invoice.outstandingMinor,
+        0,
+      ),
+      invoices: invoicesWithAge,
+    };
+  }
+
+  async getFulfilmentExceptions(context: TenantContext, query: SalesReportQueryDto) {
+    const range = this.buildDateRange(query);
+    const [approvalQueue, reservationQueue, shippedNotInvoiced, returnsAwaitingCredit] =
+      await Promise.all([
+        this.prisma.salesOrder.findMany({
+          where: {
+            tenantId: context.tenantId,
+            status: SalesOrderStatus.AWAITING_APPROVAL,
+            createdAt: range.createdAt,
+          },
+          include: { customer: true, warehouse: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+        this.prisma.salesOrder.findMany({
+          where: {
+            tenantId: context.tenantId,
+            status: SalesOrderStatus.APPROVED,
+            reservationStatus: {
+              in: [
+                SalesOrderReservationStatus.NOT_RESERVED,
+                SalesOrderReservationStatus.SHORTAGE,
+                SalesOrderReservationStatus.PARTIALLY_RESERVED,
+              ],
+            },
+            createdAt: range.createdAt,
+          },
+          include: { customer: true, warehouse: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+        this.prisma.dispatch.findMany({
+          where: {
+            tenantId: context.tenantId,
+            postedAt: range.postedAt,
+            invoices: { none: {} },
+          },
+          include: { salesOrder: { include: { customer: true } }, warehouse: true },
+          orderBy: { postedAt: 'asc' },
+        }),
+        this.prisma.return.findMany({
+          where: {
+            tenantId: context.tenantId,
+            status: ReturnStatus.INSPECTED,
+            createdAt: range.createdAt,
+            creditNote: null,
+          },
+          include: { partner: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ]);
+
+    return {
+      period: this.reportPeriod(query),
+      approvalQueue: approvalQueue.map((order) => ({
+        orderId: order.id,
+        reference: order.reference,
+        customerName: order.customer.name,
+        warehouseName: order.warehouse.name,
+        grandTotalMinor: order.grandTotalMinor,
+        createdAt: order.createdAt,
+      })),
+      reservationQueue: reservationQueue.map((order) => ({
+        orderId: order.id,
+        reference: order.reference,
+        customerName: order.customer.name,
+        warehouseName: order.warehouse.name,
+        reservationStatus: order.reservationStatus,
+        grandTotalMinor: order.grandTotalMinor,
+        createdAt: order.createdAt,
+      })),
+      shippedNotInvoiced: shippedNotInvoiced.map((dispatch) => ({
+        dispatchId: dispatch.id,
+        reference: dispatch.reference,
+        orderReference: dispatch.salesOrder.reference,
+        customerName: dispatch.salesOrder.customer.name,
+        warehouseName: dispatch.warehouse.name,
+        postedAt: dispatch.postedAt,
+      })),
+      returnsAwaitingCredit: returnsAwaitingCredit.map((returnRecord) => ({
+        returnId: returnRecord.id,
+        reference: returnRecord.reference,
+        customerName: returnRecord.partner.name,
+        createdAt: returnRecord.createdAt,
+      })),
+    };
+  }
+
   listInvoices(context: TenantContext) {
     return this.prisma.invoice.findMany({
       where: { tenantId: context.tenantId },
@@ -82,6 +318,7 @@ export class SalesService {
         customer: true,
         salesOrder: true,
         dispatch: true,
+        paymentAllocations: { include: { customerPayment: true } },
         lines: { include: { product: true, taxCode: true } },
       },
       orderBy: { invoiceDate: 'desc' },
@@ -103,6 +340,7 @@ export class SalesService {
             dispatchLine: true,
           },
         },
+        paymentAllocations: { include: { customerPayment: true } },
       },
     });
 
@@ -111,6 +349,48 @@ export class SalesService {
     }
 
     return invoice;
+  }
+
+  listCustomerPayments(context: TenantContext) {
+    return this.prisma.customerPayment.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.customerPaymentInclude(),
+      orderBy: { paymentDate: 'desc' },
+    });
+  }
+
+  async getCustomerPayment(context: TenantContext, paymentId: string) {
+    const payment = await this.prisma.customerPayment.findFirst({
+      where: { id: paymentId, tenantId: context.tenantId },
+      include: this.customerPaymentInclude(),
+    });
+
+    if (!payment) {
+      throw new NotFoundException('Customer payment not found for this tenant.');
+    }
+
+    return payment;
+  }
+
+  listCreditNotes(context: TenantContext) {
+    return this.prisma.creditNote.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.creditNoteInclude(),
+      orderBy: { creditNoteDate: 'desc' },
+    });
+  }
+
+  async getCreditNote(context: TenantContext, creditNoteId: string) {
+    const creditNote = await this.prisma.creditNote.findFirst({
+      where: { id: creditNoteId, tenantId: context.tenantId },
+      include: this.creditNoteInclude(),
+    });
+
+    if (!creditNote) {
+      throw new NotFoundException('Credit note not found for this tenant.');
+    }
+
+    return creditNote;
   }
 
   listReturns(context: TenantContext) {
@@ -249,6 +529,476 @@ export class SalesService {
         );
 
         return returnRecord;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async receiveCustomerReturn(
+    context: TenantContext,
+    returnId: string,
+    dto: ReceiveCustomerReturnDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnRecord = await tx.return.findFirst({
+          where: { id: returnId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!returnRecord) {
+          throw new NotFoundException('Return request not found for this tenant.');
+        }
+
+        if (returnRecord.returnType !== ReturnType.CUSTOMER_RETURN) {
+          throw new BadRequestException('Only customer returns can be received here.');
+        }
+
+        if (returnRecord.sourceType !== 'dispatch') {
+          throw new BadRequestException('Customer return must be linked to a dispatch.');
+        }
+
+        if (
+          returnRecord.status !== ReturnStatus.REQUESTED &&
+          returnRecord.status !== ReturnStatus.APPROVED &&
+          returnRecord.status !== ReturnStatus.RECEIVED
+        ) {
+          throw new BadRequestException('Return request is not open for receiving.');
+        }
+
+        const dispatch = await tx.dispatch.findFirst({
+          where: {
+            id: returnRecord.sourceId,
+            tenantId: context.tenantId,
+          },
+        });
+
+        if (!dispatch) {
+          throw new NotFoundException('Linked dispatch not found for this tenant.');
+        }
+
+        const linesById = new Map(returnRecord.lines.map((line) => [line.id, line]));
+        const seenLineIds = new Set<string>();
+
+        for (const line of dto.lines) {
+          if (seenLineIds.has(line.returnLineId)) {
+            throw new BadRequestException('Receive request cannot repeat the same return line.');
+          }
+          seenLineIds.add(line.returnLineId);
+
+          const returnLine = linesById.get(line.returnLineId);
+          if (!returnLine) {
+            throw new BadRequestException('Receive line must belong to the selected return.');
+          }
+
+          const receivedQty = new Prisma.Decimal(line.receivedQty);
+          const restockQty = new Prisma.Decimal(line.restockQty);
+          const writeOffQty = new Prisma.Decimal(line.writeOffQty);
+          const classifiedQty = restockQty.plus(writeOffQty);
+
+          if (receivedQty.lte(0)) {
+            throw new BadRequestException('Received quantity must be greater than zero.');
+          }
+
+          if (restockQty.lt(0) || writeOffQty.lt(0) || !classifiedQty.eq(receivedQty)) {
+            throw new BadRequestException(
+              'Restock and write-off quantities must add up to the received quantity.',
+            );
+          }
+
+          const remainingQty = returnLine.requestedQty.minus(returnLine.receivedQty);
+          if (receivedQty.gt(remainingQty)) {
+            throw new BadRequestException(
+              `Received quantity exceeds remaining return quantity for ${returnLine.product.sku}.`,
+            );
+          }
+
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: returnLine.productId,
+                warehouseId: dispatch.warehouseId,
+              },
+            },
+          });
+
+          if (!balance) {
+            throw new BadRequestException('No stock balance exists for the return warehouse.');
+          }
+
+          const balanceUpdate = await tx.stockBalance.updateMany({
+            where: { id: balance.id, version: balance.version },
+            data: {
+              onHandQty: balance.onHandQty.plus(receivedQty),
+              quarantinedQty: balance.quarantinedQty.plus(writeOffQty),
+              version: { increment: 1 },
+            },
+          });
+
+          if (balanceUpdate.count !== 1) {
+            throw new BadRequestException(
+              'Stock balance changed while receiving return. Please retry.',
+            );
+          }
+
+          await tx.returnLine.update({
+            where: { id: returnLine.id },
+            data: {
+              receivedQty: returnLine.receivedQty.plus(receivedQty),
+              restockedQty: returnLine.restockedQty.plus(restockQty),
+              writtenOffQty: returnLine.writtenOffQty.plus(writeOffQty),
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: returnLine.productId,
+              warehouseId: dispatch.warehouseId,
+              movementType: StockMovementType.RETURN_IN,
+              quantityDelta: receivedQty,
+              sourceType: 'customer_return',
+              sourceId: returnRecord.id,
+              reason: dto.note ?? `Customer return ${returnRecord.reference} received.`,
+              postedByUserId: context.userId,
+            },
+          });
+
+          if (writeOffQty.gt(0)) {
+            await tx.stockMovement.create({
+              data: {
+                tenantId: context.tenantId,
+                productId: returnLine.productId,
+                warehouseId: dispatch.warehouseId,
+                movementType: StockMovementType.QUARANTINE_IN,
+                quantityDelta: writeOffQty,
+                sourceType: 'customer_return',
+                sourceId: returnRecord.id,
+                reason:
+                  dto.note ??
+                  `Customer return ${returnRecord.reference} received into quarantine.`,
+                postedByUserId: context.userId,
+              },
+            });
+          }
+        }
+
+        const refreshedLines = await tx.returnLine.findMany({
+          where: { tenantId: context.tenantId, returnId: returnRecord.id },
+        });
+        const allLinesReceived = refreshedLines.every((line) =>
+          line.receivedQty.gte(line.requestedQty),
+        );
+
+        const updatedReturn = await tx.return.update({
+          where: { id: returnRecord.id },
+          data: {
+            status: allLinesReceived ? ReturnStatus.INSPECTED : ReturnStatus.RECEIVED,
+          },
+          include: this.returnInclude(),
+        });
+
+        await this.recordReturnAudit(tx, context, returnRecord.id, 'CUSTOMER_RETURN_RECEIVED', {
+          reference: returnRecord.reference,
+          dispatchId: dispatch.id,
+          warehouseId: dispatch.warehouseId,
+          lineCount: dto.lines.length,
+          fullyReceived: allLinesReceived,
+        });
+
+        return updatedReturn;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async generateCreditNoteFromReturn(
+    context: TenantContext,
+    returnId: string,
+    dto: GenerateCreditNoteDto,
+  ) {
+    const creditNoteDate = dto.creditNoteDate ? new Date(dto.creditNoteDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnRecord = await tx.return.findFirst({
+          where: { id: returnId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!returnRecord) {
+          throw new NotFoundException('Return request not found for this tenant.');
+        }
+
+        if (returnRecord.returnType !== ReturnType.CUSTOMER_RETURN) {
+          throw new BadRequestException('Only customer returns can generate customer credit notes.');
+        }
+
+        if (returnRecord.status !== ReturnStatus.INSPECTED) {
+          throw new BadRequestException('Only fully inspected customer returns can be credited.');
+        }
+
+        if (returnRecord.sourceType !== 'dispatch') {
+          throw new BadRequestException('Customer return must be linked to a dispatch.');
+        }
+
+        const invoice = await tx.invoice.findFirst({
+          where: {
+            id: dto.invoiceId,
+            tenantId: context.tenantId,
+            dispatchId: returnRecord.sourceId,
+          },
+          include: { lines: true },
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found for this return dispatch.');
+        }
+
+        if (invoice.status === 'CANCELLED' || invoice.status === 'REVERSED') {
+          throw new BadRequestException('Cancelled or reversed invoices cannot be credited.');
+        }
+
+        const existingCreditNote = await tx.creditNote.findUnique({
+          where: {
+            tenantId_returnId: {
+              tenantId: context.tenantId,
+              returnId: returnRecord.id,
+            },
+          },
+        });
+
+        if (existingCreditNote) {
+          throw new BadRequestException('Return already has a credit note.');
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReference = await tx.creditNote.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Credit note reference already exists for this tenant.');
+        }
+
+        const invoiceLinesByDispatchLineId = new Map(
+          invoice.lines.map((line) => [line.dispatchLineId, line]),
+        );
+        const creditLineDrafts = [];
+
+        for (const returnLine of returnRecord.lines) {
+          const creditQty = returnLine.receivedQty.minus(returnLine.creditedQty);
+
+          if (creditQty.lte(0)) {
+            continue;
+          }
+
+          const invoiceLine = invoiceLinesByDispatchLineId.get(returnLine.sourceLineId);
+          if (!invoiceLine) {
+            throw new BadRequestException('Return line does not match an invoice line.');
+          }
+
+          if (creditQty.gt(invoiceLine.quantity)) {
+            throw new BadRequestException(
+              `Credit quantity exceeds invoiced quantity for ${returnLine.product.sku}.`,
+            );
+          }
+
+          const ratio = creditQty.div(invoiceLine.quantity);
+          const lineSubtotalMinor = Math.round(invoiceLine.lineSubtotalMinor * ratio.toNumber());
+          const taxTotalMinor = Math.round(invoiceLine.taxTotalMinor * ratio.toNumber());
+          const lineTotalMinor = lineSubtotalMinor + taxTotalMinor;
+
+          creditLineDrafts.push({
+            tenantId: context.tenantId,
+            invoiceLineId: invoiceLine.id,
+            returnLineId: returnLine.id,
+            productId: returnLine.productId,
+            descriptionSnapshot: invoiceLine.descriptionSnapshot,
+            quantity: creditQty,
+            unitPriceMinor: invoiceLine.unitPriceMinor,
+            taxCodeId: invoiceLine.taxCodeId,
+            lineSubtotalMinor,
+            taxTotalMinor,
+            lineTotalMinor,
+          });
+
+          await tx.returnLine.update({
+            where: { id: returnLine.id },
+            data: { creditedQty: returnLine.creditedQty.plus(creditQty) },
+          });
+        }
+
+        if (creditLineDrafts.length === 0) {
+          throw new BadRequestException('Return has no uncredited received quantity.');
+        }
+
+        const totals = this.calculateInvoiceTotals(creditLineDrafts);
+
+        if (totals.grandTotalMinor <= 0) {
+          throw new BadRequestException('Credit note total must be greater than zero.');
+        }
+
+        const creditNote = await tx.creditNote.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            customerId: invoice.customerId,
+            invoiceId: invoice.id,
+            returnId: returnRecord.id,
+            creditNoteDate,
+            currencyCode: invoice.currencyCode,
+            subtotalMinor: totals.subtotalMinor,
+            taxTotalMinor: totals.taxTotalMinor,
+            grandTotalMinor: totals.grandTotalMinor,
+            reason: dto.reason ?? returnRecord.reason,
+            lines: { create: creditLineDrafts },
+          },
+          include: this.creditNoteInclude(),
+        });
+
+        await tx.return.update({
+          where: { id: returnRecord.id },
+          data: { status: ReturnStatus.CREDITED },
+        });
+
+        await this.recordCreditNoteAudit(
+          tx,
+          context,
+          creditNote.id,
+          'CREDIT_NOTE_GENERATED_FROM_RETURN',
+          {
+            creditNoteReference: creditNote.reference,
+            invoiceId: invoice.id,
+            invoiceReference: invoice.reference,
+            returnId: returnRecord.id,
+            returnReference: returnRecord.reference,
+            grandTotalMinor: creditNote.grandTotalMinor,
+          },
+        );
+
+        return creditNote;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async recordInvoicePayment(
+    context: TenantContext,
+    invoiceId: string,
+    dto: RecordInvoicePaymentDto,
+  ) {
+    const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const invoice = await tx.invoice.findFirst({
+          where: { id: invoiceId, tenantId: context.tenantId },
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found for this tenant.');
+        }
+
+        if (invoice.status === 'CANCELLED' || invoice.status === 'REVERSED') {
+          throw new BadRequestException('Cancelled or reversed invoices cannot receive payments.');
+        }
+
+        if (invoice.outstandingMinor <= 0) {
+          throw new BadRequestException('Invoice has no outstanding balance.');
+        }
+
+        if (dto.amountMinor > invoice.outstandingMinor) {
+          throw new BadRequestException('Payment amount exceeds invoice outstanding balance.');
+        }
+
+        if (dto.bankAccountId) {
+          const bankAccount = await tx.bankAccount.findFirst({
+            where: {
+              id: dto.bankAccountId,
+              tenantId: context.tenantId,
+              isActive: true,
+            },
+          });
+
+          if (!bankAccount) {
+            throw new NotFoundException('Bank account not found for this tenant.');
+          }
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReference = await tx.customerPayment.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Customer payment reference already exists for this tenant.');
+        }
+
+        const nextOutstandingMinor = invoice.outstandingMinor - dto.amountMinor;
+        const nextPaymentStatus =
+          nextOutstandingMinor === 0
+            ? InvoicePaymentStatus.PAID
+            : InvoicePaymentStatus.PARTIALLY_PAID;
+
+        const payment = await tx.customerPayment.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            customerId: invoice.customerId,
+            bankAccountId: dto.bankAccountId,
+            paymentDate,
+            method: dto.method ?? CustomerPaymentMethod.BANK_TRANSFER,
+            currencyCode: invoice.currencyCode,
+            amountMinor: dto.amountMinor,
+            unappliedMinor: 0,
+            note: dto.note,
+            allocations: {
+              create: {
+                tenantId: context.tenantId,
+                invoiceId: invoice.id,
+                amountMinor: dto.amountMinor,
+              },
+            },
+          },
+          include: this.customerPaymentInclude(),
+        });
+
+        const updatedInvoice = await tx.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            outstandingMinor: nextOutstandingMinor,
+            paymentStatus: nextPaymentStatus,
+          },
+          include: {
+            customer: true,
+            salesOrder: true,
+            dispatch: true,
+            lines: { include: { product: true, taxCode: true } },
+            paymentAllocations: { include: { customerPayment: true } },
+          },
+        });
+
+        await this.recordInvoiceAudit(tx, context, invoice.id, 'CUSTOMER_PAYMENT_RECORDED', {
+          invoiceReference: invoice.reference,
+          paymentId: payment.id,
+          paymentReference: payment.reference,
+          amountMinor: dto.amountMinor,
+          outstandingMinor: updatedInvoice.outstandingMinor,
+        });
+
+        return { invoice: updatedInvoice, payment };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -1177,7 +1927,116 @@ export class SalesService {
       partner: true,
       approvedByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true } },
+      creditNote: true,
     };
+  }
+
+  private creditNoteInclude() {
+    return {
+      customer: true,
+      invoice: true,
+      returnRecord: true,
+      lines: {
+        include: {
+          product: true,
+          taxCode: true,
+          invoiceLine: true,
+          returnLine: true,
+        },
+      },
+    };
+  }
+
+  private customerPaymentInclude() {
+    return {
+      customer: true,
+      bankAccount: true,
+      allocations: { include: { invoice: true } },
+    };
+  }
+
+  private buildDateRange(query: SalesReportQueryDto): SalesReportDateRange {
+    const startDate = query.startDate ? new Date(query.startDate) : undefined;
+    const endDate = query.endDate ? new Date(query.endDate) : undefined;
+
+    if (startDate && endDate && startDate > endDate) {
+      throw new BadRequestException('Report start date cannot be after end date.');
+    }
+
+    if (!startDate && !endDate) {
+      return {};
+    }
+
+    const filter = {
+      ...(startDate ? { gte: startDate } : {}),
+      ...(endDate ? { lte: endDate } : {}),
+    };
+
+    return {
+      createdAt: filter,
+      postedAt: filter,
+      invoiceDate: filter,
+      paymentDate: filter,
+      creditNoteDate: filter,
+    };
+  }
+
+  private reportPeriod(query: SalesReportQueryDto) {
+    return {
+      startDate: query.startDate ?? null,
+      endDate: query.endDate ?? null,
+      asOfDate: query.asOfDate ?? null,
+    };
+  }
+
+  private daysBetween(startDate: Date, endDate: Date) {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+    const startUtc = Date.UTC(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth(),
+      startDate.getUTCDate(),
+    );
+    const endUtc = Date.UTC(
+      endDate.getUTCFullYear(),
+      endDate.getUTCMonth(),
+      endDate.getUTCDate(),
+    );
+
+    return Math.floor((endUtc - startUtc) / millisecondsPerDay);
+  }
+
+  private addToAgingBucket(
+    buckets: {
+      currentMinor: number;
+      days1To30Minor: number;
+      days31To60Minor: number;
+      days61To90Minor: number;
+      over90Minor: number;
+    },
+    daysOverdue: number,
+    outstandingMinor: number,
+  ) {
+    if (daysOverdue <= 0) {
+      buckets.currentMinor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 30) {
+      buckets.days1To30Minor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 60) {
+      buckets.days31To60Minor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 90) {
+      buckets.days61To90Minor += outstandingMinor;
+      return;
+    }
+
+    buckets.over90Minor += outstandingMinor;
   }
 
   private availableQuantity(balance: {
@@ -1239,6 +2098,25 @@ export class SalesService {
         userId: context.userId,
         action,
         entityType: 'Return',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private async recordCreditNoteAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'CreditNote',
         entityId,
         metadata,
       },

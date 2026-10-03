@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -7,7 +7,11 @@ import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
+import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
+import { SalesReportQueryDto } from './dto/sales-report-query.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -15,6 +19,24 @@ import { SalesService } from './sales.service';
 @Controller('sales')
 export class SalesController {
   constructor(private readonly sales: SalesService) {}
+
+  @Get('reports/control-summary')
+  @RequirePermission('sales.orders.read')
+  getSalesControlSummary(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getSalesControlSummary(tenantContextFromRequest(request), query);
+  }
+
+  @Get('reports/receivables-aging')
+  @RequirePermission('sales.orders.read')
+  getReceivablesAging(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getReceivablesAging(tenantContextFromRequest(request), query);
+  }
+
+  @Get('reports/fulfilment-exceptions')
+  @RequirePermission('sales.orders.read')
+  getFulfilmentExceptions(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getFulfilmentExceptions(tenantContextFromRequest(request), query);
+  }
 
   @Get('orders')
   @RequirePermission('sales.orders.read')
@@ -108,6 +130,30 @@ export class SalesController {
     return this.sales.listInvoices(tenantContextFromRequest(request));
   }
 
+  @Get('credit-notes')
+  @RequirePermission('sales.orders.read')
+  listCreditNotes(@Req() request: Request) {
+    return this.sales.listCreditNotes(tenantContextFromRequest(request));
+  }
+
+  @Get('credit-notes/:creditNoteId')
+  @RequirePermission('sales.orders.read')
+  getCreditNote(@Req() request: Request, @Param('creditNoteId') creditNoteId: string) {
+    return this.sales.getCreditNote(tenantContextFromRequest(request), creditNoteId);
+  }
+
+  @Get('payments')
+  @RequirePermission('sales.orders.read')
+  listCustomerPayments(@Req() request: Request) {
+    return this.sales.listCustomerPayments(tenantContextFromRequest(request));
+  }
+
+  @Get('payments/:paymentId')
+  @RequirePermission('sales.orders.read')
+  getCustomerPayment(@Req() request: Request, @Param('paymentId') paymentId: string) {
+    return this.sales.getCustomerPayment(tenantContextFromRequest(request), paymentId);
+  }
+
   @Get('returns')
   @RequirePermission('sales.orders.read')
   listReturns(@Req() request: Request) {
@@ -126,10 +172,44 @@ export class SalesController {
     return this.sales.createCustomerReturn(tenantContextFromRequest(request), dto);
   }
 
+  @Post('returns/:returnId/receive')
+  @RequirePermission('inventory.manage')
+  receiveCustomerReturn(
+    @Req() request: Request,
+    @Param('returnId') returnId: string,
+    @Body() dto: ReceiveCustomerReturnDto,
+  ) {
+    return this.sales.receiveCustomerReturn(tenantContextFromRequest(request), returnId, dto);
+  }
+
+  @Post('returns/:returnId/credit-note')
+  @RequirePermission('finance.ledger.manage')
+  generateCreditNoteFromReturn(
+    @Req() request: Request,
+    @Param('returnId') returnId: string,
+    @Body() dto: GenerateCreditNoteDto,
+  ) {
+    return this.sales.generateCreditNoteFromReturn(
+      tenantContextFromRequest(request),
+      returnId,
+      dto,
+    );
+  }
+
   @Get('invoices/:invoiceId')
   @RequirePermission('sales.orders.read')
   getInvoice(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
     return this.sales.getInvoice(tenantContextFromRequest(request), invoiceId);
+  }
+
+  @Post('invoices/:invoiceId/payments')
+  @RequirePermission('finance.ledger.manage')
+  recordInvoicePayment(
+    @Req() request: Request,
+    @Param('invoiceId') invoiceId: string,
+    @Body() dto: RecordInvoicePaymentDto,
+  ) {
+    return this.sales.recordInvoicePayment(tenantContextFromRequest(request), invoiceId, dto);
   }
 
   @Post('dispatches/:dispatchId/invoice')
