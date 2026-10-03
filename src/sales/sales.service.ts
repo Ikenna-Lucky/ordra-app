@@ -9,11 +9,13 @@ import {
   StockBalance,
   StockMovementType,
   StockReservation,
+  StockReservationStatus,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
+import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -486,6 +488,188 @@ export class SalesService {
     );
   }
 
+  async dispatchReservedOrder(
+    context: TenantContext,
+    orderId: string,
+    dto: DispatchSalesOrderDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const order = await tx.salesOrder.findFirst({
+          where: { id: orderId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!order) {
+          throw new NotFoundException('Sales order not found for this tenant.');
+        }
+
+        if (
+          order.reservationStatus !== SalesOrderReservationStatus.RESERVED ||
+          (order.status !== SalesOrderStatus.APPROVED &&
+            order.status !== SalesOrderStatus.PARTIALLY_FULFILLED)
+        ) {
+          throw new BadRequestException('Only reserved approved sales orders can be dispatched.');
+        }
+
+        const stockedLines = order.lines.filter((line) => line.product.productType === 'STOCKED');
+
+        if (stockedLines.length === 0) {
+          throw new BadRequestException('Sales order has no stocked lines to dispatch.');
+        }
+
+        const dispatch = await tx.dispatch.create({
+          data: {
+            tenantId: context.tenantId,
+            reference: dto.reference.toUpperCase(),
+            salesOrderId: order.id,
+            warehouseId: order.warehouseId,
+            postedByUserId: context.userId,
+          },
+        });
+
+        for (const line of stockedLines) {
+          const dispatchQty = line.reservedQty.minus(line.dispatchedQty).minus(line.cancelledQty);
+
+          if (dispatchQty.lte(0)) {
+            continue;
+          }
+
+          const reservation = await tx.stockReservation.findFirst({
+            where: {
+              tenantId: context.tenantId,
+              sourceType: 'sales_order',
+              sourceId: order.id,
+              sourceLineId: line.id,
+              status: { in: [StockReservationStatus.ACTIVE, StockReservationStatus.PARTIALLY_RELEASED] },
+            },
+            orderBy: { createdAt: 'asc' },
+          });
+
+          if (!reservation) {
+            throw new BadRequestException('Active stock reservation not found for sales order line.');
+          }
+
+          const reservationRemainingQty = reservation.quantity
+            .minus(reservation.releasedQty)
+            .minus(reservation.consumedQty);
+
+          if (reservationRemainingQty.lt(dispatchQty)) {
+            throw new BadRequestException('Sales order line reservation is insufficient for dispatch.');
+          }
+
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: order.warehouseId,
+              },
+            },
+          });
+
+          if (!balance || balance.onHandQty.lt(dispatchQty) || balance.reservedQty.lt(dispatchQty)) {
+            throw new BadRequestException('Reserved warehouse stock is insufficient for dispatch.');
+          }
+
+          const updateResult = await tx.stockBalance.updateMany({
+            where: { id: balance.id, version: balance.version },
+            data: {
+              onHandQty: balance.onHandQty.minus(dispatchQty),
+              reservedQty: balance.reservedQty.minus(dispatchQty),
+              version: { increment: 1 },
+            },
+          });
+
+          if (updateResult.count !== 1) {
+            throw new BadRequestException('Stock balance changed while dispatching order. Please retry.');
+          }
+
+          const nextConsumedQty = reservation.consumedQty.plus(dispatchQty);
+
+          await tx.stockReservation.update({
+            where: { id: reservation.id },
+            data: {
+              consumedQty: nextConsumedQty,
+              status: nextConsumedQty.eq(reservation.quantity.minus(reservation.releasedQty))
+                ? StockReservationStatus.CONSUMED
+                : StockReservationStatus.ACTIVE,
+            },
+          });
+
+          await tx.salesOrderLine.update({
+            where: { id: line.id },
+            data: { dispatchedQty: line.dispatchedQty.plus(dispatchQty) },
+          });
+
+          await tx.dispatchLine.create({
+            data: {
+              tenantId: context.tenantId,
+              dispatchId: dispatch.id,
+              salesOrderLineId: line.id,
+              productId: line.productId,
+              quantity: dispatchQty,
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: order.warehouseId,
+              movementType: StockMovementType.DISPATCH,
+              quantityDelta: dispatchQty.negated(),
+              sourceType: 'dispatch',
+              sourceId: dispatch.id,
+              reason: dto.note ?? `Sales order ${order.reference} dispatched.`,
+              postedByUserId: context.userId,
+            },
+          });
+        }
+
+        const refreshedLines = await tx.salesOrderLine.findMany({
+          where: { tenantId: context.tenantId, salesOrderId: order.id },
+          include: { product: true },
+        });
+
+        const allStockedLinesFulfilled = refreshedLines
+          .filter((line) => line.product.productType === 'STOCKED')
+          .every((line) => line.dispatchedQty.plus(line.cancelledQty).gte(line.baseQty));
+
+        const updatedOrder = await tx.salesOrder.update({
+          where: { id: order.id },
+          data: {
+            status: allStockedLinesFulfilled
+              ? SalesOrderStatus.FULFILLED
+              : SalesOrderStatus.PARTIALLY_FULFILLED,
+            reservationStatus: allStockedLinesFulfilled
+              ? SalesOrderReservationStatus.RELEASED
+              : SalesOrderReservationStatus.PARTIALLY_RESERVED,
+            version: { increment: 1 },
+          },
+          include: this.orderInclude(),
+        });
+
+        const postedDispatch = await tx.dispatch.findUniqueOrThrow({
+          where: { id: dispatch.id },
+          include: {
+            warehouse: true,
+            lines: { include: { product: true, salesOrderLine: true } },
+          },
+        });
+
+        await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_DISPATCHED', {
+          reference: order.reference,
+          dispatchId: dispatch.id,
+          dispatchReference: dispatch.reference,
+        });
+
+        return { order: updatedOrder, dispatch: postedDispatch };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
   approveOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
     return this.decideOrder(context, orderId, SalesOrderApprovalDecision.APPROVED, dto);
   }
@@ -669,6 +853,10 @@ export class SalesService {
       branch: true,
       warehouse: true,
       lines: { include: { product: true, unit: true, taxCode: true } },
+      dispatches: {
+        include: { lines: { include: { product: true } } },
+        orderBy: { postedAt: 'desc' as const },
+      },
       approvalEvents: {
         include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
         orderBy: { createdAt: 'desc' as const },

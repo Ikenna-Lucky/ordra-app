@@ -99,6 +99,8 @@ enum SalesOrderStatus {
   DRAFT
   AWAITING_APPROVAL
   APPROVED
+  PARTIALLY_FULFILLED
+  FULFILLED
   CANCELLED
   REJECTED
 }
@@ -123,6 +125,18 @@ enum SalesOrderApprovalDecision {
   APPROVED
   REJECTED
   RETURNED
+}
+
+enum DispatchStatus {
+  POSTED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  PARTIALLY_DELIVERED
+  FAILED
 }
 
 model Tenant {
@@ -158,6 +172,8 @@ model Tenant {
   salesOrders     SalesOrder[]
   salesOrderLines SalesOrderLine[]
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
+  dispatches      Dispatch[]
+  dispatchLines   DispatchLine[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -201,6 +217,7 @@ model Warehouse {
   destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
   stockCounts StockCount[]
   salesOrders SalesOrder[]
+  dispatches Dispatch[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -223,6 +240,7 @@ model User {
   postedStockCounts StockCount[] @relation("PostedStockCounts")
   createdSalesOrders SalesOrder[] @relation("CreatedSalesOrders")
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
+  postedDispatches Dispatch[] @relation("PostedDispatches")
 }
 
 model Membership {
@@ -393,6 +411,7 @@ model Product {
   stockTransferLines StockTransferLine[]
   stockCountLines StockCountLine[]
   salesOrderLines SalesOrderLine[]
+  dispatchLines DispatchLine[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -716,6 +735,7 @@ model SalesOrder {
   createdByUser     User?                       @relation("CreatedSalesOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
   lines             SalesOrderLine[]
   approvalEvents    SalesOrderApprovalEvent[]
+  dispatches        Dispatch[]
   version           Int                         @default(1)
   createdAt         DateTime                    @default(now())
   updatedAt         DateTime                    @updatedAt
@@ -750,10 +770,53 @@ model SalesOrderLine {
   reservedQty         Decimal       @default(0) @db.Decimal(18, 6)
   dispatchedQty       Decimal       @default(0) @db.Decimal(18, 6)
   cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  dispatchLines       DispatchLine[]
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
   @@index([tenantId, salesOrderId])
+  @@index([tenantId, productId])
+}
+
+model Dispatch {
+  id             String         @id @default(uuid())
+  tenantId       String
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference      String
+  salesOrderId   String
+  salesOrder     SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  warehouseId    String
+  warehouse      Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status         DispatchStatus @default(POSTED)
+  deliveryStatus DeliveryStatus @default(PENDING)
+  postedAt       DateTime       @default(now())
+  postedByUserId String?
+  postedByUser   User?          @relation("PostedDispatches", fields: [postedByUserId], references: [id], onDelete: SetNull)
+  lines          DispatchLine[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, salesOrderId])
+  @@index([tenantId, warehouseId, postedAt])
+}
+
+model DispatchLine {
+  id               String         @id @default(uuid())
+  tenantId         String
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  dispatchId       String
+  dispatch         Dispatch       @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  salesOrderLineId String
+  salesOrderLine   SalesOrderLine @relation(fields: [salesOrderLineId], references: [id], onDelete: Restrict)
+  productId        String
+  product          Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity         Decimal        @db.Decimal(18, 6)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([tenantId, dispatchId])
+  @@index([tenantId, salesOrderLineId])
   @@index([tenantId, productId])
 }
 

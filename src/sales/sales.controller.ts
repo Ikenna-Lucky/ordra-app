@@ -5,6 +5,7 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
+import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -87,5 +88,15 @@ export class SalesController {
   @RequirePermission('inventory.manage')
   reserveApprovedOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.sales.reserveApprovedOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/dispatch')
+  @RequirePermission('inventory.manage')
+  dispatchReservedOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DispatchSalesOrderDto,
+  ) {
+    return this.sales.dispatchReservedOrder(tenantContextFromRequest(request), orderId, dto);
   }
 }
