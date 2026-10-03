@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CustomerPaymentMethod,
   PartnerType,
   Prisma,
+  InvoicePaymentStatus,
   ReturnStatus,
   ReturnType,
   SalesOrderApprovalDecision,
@@ -22,6 +24,7 @@ import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
+import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -84,6 +87,7 @@ export class SalesService {
         customer: true,
         salesOrder: true,
         dispatch: true,
+        paymentAllocations: { include: { customerPayment: true } },
         lines: { include: { product: true, taxCode: true } },
       },
       orderBy: { invoiceDate: 'desc' },
@@ -105,6 +109,7 @@ export class SalesService {
             dispatchLine: true,
           },
         },
+        paymentAllocations: { include: { customerPayment: true } },
       },
     });
 
@@ -113,6 +118,27 @@ export class SalesService {
     }
 
     return invoice;
+  }
+
+  listCustomerPayments(context: TenantContext) {
+    return this.prisma.customerPayment.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.customerPaymentInclude(),
+      orderBy: { paymentDate: 'desc' },
+    });
+  }
+
+  async getCustomerPayment(context: TenantContext, paymentId: string) {
+    const payment = await this.prisma.customerPayment.findFirst({
+      where: { id: paymentId, tenantId: context.tenantId },
+      include: this.customerPaymentInclude(),
+    });
+
+    if (!payment) {
+      throw new NotFoundException('Customer payment not found for this tenant.');
+    }
+
+    return payment;
   }
 
   listCreditNotes(context: TenantContext) {
@@ -627,6 +653,121 @@ export class SalesService {
         );
 
         return creditNote;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async recordInvoicePayment(
+    context: TenantContext,
+    invoiceId: string,
+    dto: RecordInvoicePaymentDto,
+  ) {
+    const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const invoice = await tx.invoice.findFirst({
+          where: { id: invoiceId, tenantId: context.tenantId },
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found for this tenant.');
+        }
+
+        if (invoice.status === 'CANCELLED' || invoice.status === 'REVERSED') {
+          throw new BadRequestException('Cancelled or reversed invoices cannot receive payments.');
+        }
+
+        if (invoice.outstandingMinor <= 0) {
+          throw new BadRequestException('Invoice has no outstanding balance.');
+        }
+
+        if (dto.amountMinor > invoice.outstandingMinor) {
+          throw new BadRequestException('Payment amount exceeds invoice outstanding balance.');
+        }
+
+        if (dto.bankAccountId) {
+          const bankAccount = await tx.bankAccount.findFirst({
+            where: {
+              id: dto.bankAccountId,
+              tenantId: context.tenantId,
+              isActive: true,
+            },
+          });
+
+          if (!bankAccount) {
+            throw new NotFoundException('Bank account not found for this tenant.');
+          }
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReference = await tx.customerPayment.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Customer payment reference already exists for this tenant.');
+        }
+
+        const nextOutstandingMinor = invoice.outstandingMinor - dto.amountMinor;
+        const nextPaymentStatus =
+          nextOutstandingMinor === 0
+            ? InvoicePaymentStatus.PAID
+            : InvoicePaymentStatus.PARTIALLY_PAID;
+
+        const payment = await tx.customerPayment.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            customerId: invoice.customerId,
+            bankAccountId: dto.bankAccountId,
+            paymentDate,
+            method: dto.method ?? CustomerPaymentMethod.BANK_TRANSFER,
+            currencyCode: invoice.currencyCode,
+            amountMinor: dto.amountMinor,
+            unappliedMinor: 0,
+            note: dto.note,
+            allocations: {
+              create: {
+                tenantId: context.tenantId,
+                invoiceId: invoice.id,
+                amountMinor: dto.amountMinor,
+              },
+            },
+          },
+          include: this.customerPaymentInclude(),
+        });
+
+        const updatedInvoice = await tx.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            outstandingMinor: nextOutstandingMinor,
+            paymentStatus: nextPaymentStatus,
+          },
+          include: {
+            customer: true,
+            salesOrder: true,
+            dispatch: true,
+            lines: { include: { product: true, taxCode: true } },
+            paymentAllocations: { include: { customerPayment: true } },
+          },
+        });
+
+        await this.recordInvoiceAudit(tx, context, invoice.id, 'CUSTOMER_PAYMENT_RECORDED', {
+          invoiceReference: invoice.reference,
+          paymentId: payment.id,
+          paymentReference: payment.reference,
+          amountMinor: dto.amountMinor,
+          outstandingMinor: updatedInvoice.outstandingMinor,
+        });
+
+        return { invoice: updatedInvoice, payment };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -1572,6 +1713,14 @@ export class SalesService {
           returnLine: true,
         },
       },
+    };
+  }
+
+  private customerPaymentInclude() {
+    return {
+      customer: true,
+      bankAccount: true,
+      allocations: { include: { invoice: true } },
     };
   }
 

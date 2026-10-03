@@ -154,6 +154,20 @@ enum InvoicePaymentStatus {
   OVERPAID
 }
 
+enum CustomerPaymentMethod {
+  CASH
+  BANK_TRANSFER
+  POS
+  CARD
+  CHEQUE
+  OTHER
+}
+
+enum CustomerPaymentStatus {
+  RECORDED
+  VOIDED
+}
+
 enum ExternalValidationStatus {
   NOT_REQUIRED
   PENDING
@@ -223,6 +237,8 @@ model Tenant {
   invoiceLines    InvoiceLine[]
   creditNotes     CreditNote[]
   creditNoteLines CreditNoteLine[]
+  customerPayments CustomerPayment[]
+  customerPaymentAllocations CustomerPaymentAllocation[]
   returns         Return[]
   returnLines     ReturnLine[]
   auditEvents     AuditEvent[]
@@ -513,6 +529,7 @@ model Partner {
   salesOrders    SalesOrder[]
   invoices       Invoice[]
   creditNotes    CreditNote[]
+  customerPayments CustomerPayment[]
   returns        Return[]
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
@@ -574,6 +591,7 @@ model BankAccount {
   ledgerAccountId     String?
   ledgerAccount       ChartAccount? @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
   isActive            Boolean  @default(true)
+  customerPayments    CustomerPayment[]
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -908,6 +926,7 @@ model Invoice {
   postedAt                 DateTime?
   lines                    InvoiceLine[]
   creditNotes              CreditNote[]
+  paymentAllocations       CustomerPaymentAllocation[]
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
 
@@ -1053,6 +1072,47 @@ model CreditNoteLine {
   @@index([tenantId, invoiceLineId])
   @@index([tenantId, returnLineId])
   @@index([tenantId, productId])
+}
+
+model CustomerPayment {
+  id              String                @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference       String
+  customerId      String
+  customer        Partner               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  bankAccountId   String?
+  bankAccount     BankAccount?          @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  paymentDate     DateTime              @default(now())
+  method          CustomerPaymentMethod @default(BANK_TRANSFER)
+  status          CustomerPaymentStatus @default(RECORDED)
+  currencyCode    String                @default("NGN")
+  amountMinor     Int
+  unappliedMinor  Int                   @default(0)
+  note            String?
+  allocations     CustomerPaymentAllocation[]
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, customerId, paymentDate])
+  @@index([tenantId, bankAccountId, paymentDate])
+  @@index([tenantId, status, paymentDate])
+}
+
+model CustomerPaymentAllocation {
+  id                String          @id @default(uuid())
+  tenantId          String
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customerPaymentId String
+  customerPayment   CustomerPayment @relation(fields: [customerPaymentId], references: [id], onDelete: Cascade)
+  invoiceId         String
+  invoice           Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amountMinor       Int
+  createdAt         DateTime        @default(now())
+
+  @@index([tenantId, customerPaymentId])
+  @@index([tenantId, invoiceId])
 }
 
 model SalesOrderApprovalEvent {

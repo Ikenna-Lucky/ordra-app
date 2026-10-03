@@ -10,6 +10,7 @@ import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
+import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -122,6 +123,18 @@ export class SalesController {
     return this.sales.getCreditNote(tenantContextFromRequest(request), creditNoteId);
   }
 
+  @Get('payments')
+  @RequirePermission('sales.orders.read')
+  listCustomerPayments(@Req() request: Request) {
+    return this.sales.listCustomerPayments(tenantContextFromRequest(request));
+  }
+
+  @Get('payments/:paymentId')
+  @RequirePermission('sales.orders.read')
+  getCustomerPayment(@Req() request: Request, @Param('paymentId') paymentId: string) {
+    return this.sales.getCustomerPayment(tenantContextFromRequest(request), paymentId);
+  }
+
   @Get('returns')
   @RequirePermission('sales.orders.read')
   listReturns(@Req() request: Request) {
@@ -168,6 +181,16 @@ export class SalesController {
   @RequirePermission('sales.orders.read')
   getInvoice(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
     return this.sales.getInvoice(tenantContextFromRequest(request), invoiceId);
+  }
+
+  @Post('invoices/:invoiceId/payments')
+  @RequirePermission('finance.ledger.manage')
+  recordInvoicePayment(
+    @Req() request: Request,
+    @Param('invoiceId') invoiceId: string,
+    @Body() dto: RecordInvoicePaymentDto,
+  ) {
+    return this.sales.recordInvoicePayment(tenantContextFromRequest(request), invoiceId, dto);
   }
 
   @Post('dispatches/:dispatchId/invoice')

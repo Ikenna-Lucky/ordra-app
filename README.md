@@ -27,6 +27,7 @@ This is the first backend foundation. It includes:
 - Customer return request foundation against posted dispatch lines with duplicate-quantity protection.
 - Customer return receiving and inspection with restock/quarantine stock movement history.
 - Draft credit note generation from inspected customer returns with duplicate-return credit protection.
+- Customer payment recording with invoice outstanding-balance settlement.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -113,6 +114,9 @@ npm run start:dev
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
 - `GET /api/sales/credit-notes` lists customer credit notes.
 - `GET /api/sales/credit-notes/:creditNoteId` returns a customer credit note detail.
+- `GET /api/sales/payments` lists customer payments.
+- `GET /api/sales/payments/:paymentId` returns a customer payment detail.
+- `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against an invoice.
 - `GET /api/sales/returns` lists sales return requests.
 - `GET /api/sales/returns/:returnId` returns a sales return request detail.
 - `POST /api/sales/returns/customer` creates a customer return request against posted dispatch lines.
