@@ -4,7 +4,11 @@ import {
   Prisma,
   SalesOrderApprovalDecision,
   SalesOrderApprovalStatus,
+  SalesOrderReservationStatus,
   SalesOrderStatus,
+  StockBalance,
+  StockMovementType,
+  StockReservation,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -13,6 +17,17 @@ import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
+type ReservationShortage = {
+  salesOrderLineId: string;
+  productId: string;
+  requiredQty: string;
+  availableQty: string;
+};
+type ReservationContext = {
+  balance: StockBalance;
+  requiredQty: Prisma.Decimal;
+  availableQty: Prisma.Decimal;
+};
 
 @Injectable()
 export class SalesService {
@@ -290,6 +305,187 @@ export class SalesService {
     });
   }
 
+  async reserveApprovedOrder(context: TenantContext, orderId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const order = await tx.salesOrder.findFirst({
+          where: { id: orderId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!order) {
+          throw new NotFoundException('Sales order not found for this tenant.');
+        }
+
+        if (order.status !== SalesOrderStatus.APPROVED) {
+          throw new BadRequestException('Only approved sales orders can reserve stock.');
+        }
+
+        if (
+          order.reservationStatus !== SalesOrderReservationStatus.NOT_RESERVED &&
+          order.reservationStatus !== SalesOrderReservationStatus.SHORTAGE
+        ) {
+          throw new BadRequestException('Sales order has already been reserved or released.');
+        }
+
+        const stockedLines = order.lines.filter((line) => line.product.productType === 'STOCKED');
+
+        if (stockedLines.length === 0) {
+          const updatedOrder = await tx.salesOrder.update({
+            where: { id: order.id },
+            data: {
+              reservationStatus: SalesOrderReservationStatus.RESERVED,
+              version: { increment: 1 },
+            },
+            include: this.orderInclude(),
+          });
+
+          await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVED', {
+            reference: order.reference,
+            stockedLineCount: 0,
+          });
+
+          return { order: updatedOrder, reservations: [], shortages: [] };
+        }
+
+        const shortages: ReservationShortage[] = [];
+        const balanceByLineId = new Map<string, ReservationContext>();
+
+        for (const line of stockedLines) {
+          const requiredQty = line.baseQty.minus(line.reservedQty).minus(line.cancelledQty);
+
+          if (requiredQty.lte(0)) {
+            continue;
+          }
+
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: order.warehouseId,
+              },
+            },
+          });
+
+          if (!balance) {
+            shortages.push({
+              salesOrderLineId: line.id,
+              productId: line.productId,
+              requiredQty: requiredQty.toString(),
+              availableQty: '0',
+            });
+            continue;
+          }
+
+          const availableQty = this.availableQuantity(balance);
+          balanceByLineId.set(line.id, { balance, requiredQty, availableQty });
+
+          if (availableQty.lt(requiredQty)) {
+            shortages.push({
+              salesOrderLineId: line.id,
+              productId: line.productId,
+              requiredQty: requiredQty.toString(),
+              availableQty: availableQty.toString(),
+            });
+          }
+        }
+
+        if (shortages.length > 0) {
+          const updatedOrder = await tx.salesOrder.update({
+            where: { id: order.id },
+            data: {
+              reservationStatus: SalesOrderReservationStatus.SHORTAGE,
+              version: { increment: 1 },
+            },
+            include: this.orderInclude(),
+          });
+
+          await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVATION_SHORTAGE', {
+            reference: order.reference,
+            shortages,
+          });
+
+          return { order: updatedOrder, reservations: [], shortages };
+        }
+
+        const reservations: StockReservation[] = [];
+
+        for (const line of stockedLines) {
+          const reservationContext = balanceByLineId.get(line.id);
+
+          if (!reservationContext || reservationContext.requiredQty.lte(0)) {
+            continue;
+          }
+
+          const { balance, requiredQty } = reservationContext;
+          const updateResult = await tx.stockBalance.updateMany({
+            where: { id: balance.id, version: balance.version },
+            data: {
+              reservedQty: balance.reservedQty.plus(requiredQty),
+              version: { increment: 1 },
+            },
+          });
+
+          if (updateResult.count !== 1) {
+            throw new BadRequestException('Stock balance changed while reserving order. Please retry.');
+          }
+
+          const reservation = await tx.stockReservation.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: order.warehouseId,
+              quantity: requiredQty,
+              sourceType: 'sales_order',
+              sourceId: order.id,
+              sourceLineId: line.id,
+              createdByUserId: context.userId,
+            },
+          });
+
+          await tx.salesOrderLine.update({
+            where: { id: line.id },
+            data: { reservedQty: line.reservedQty.plus(requiredQty) },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: order.warehouseId,
+              movementType: StockMovementType.RESERVATION,
+              quantityDelta: requiredQty,
+              sourceType: 'sales_order',
+              sourceId: order.id,
+              reason: `Sales order ${order.reference} reserved.`,
+              postedByUserId: context.userId,
+            },
+          });
+
+          reservations.push(reservation);
+        }
+
+        const updatedOrder = await tx.salesOrder.update({
+          where: { id: order.id },
+          data: {
+            reservationStatus: SalesOrderReservationStatus.RESERVED,
+            version: { increment: 1 },
+          },
+          include: this.orderInclude(),
+        });
+
+        await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVED', {
+          reference: order.reference,
+          reservationCount: reservations.length,
+        });
+
+        return { order: updatedOrder, reservations, shortages: [] };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
   approveOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
     return this.decideOrder(context, orderId, SalesOrderApprovalDecision.APPROVED, dto);
   }
@@ -465,6 +661,46 @@ export class SalesService {
       }),
       { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
     );
+  }
+
+  private orderInclude() {
+    return {
+      customer: true,
+      branch: true,
+      warehouse: true,
+      lines: { include: { product: true, unit: true, taxCode: true } },
+      approvalEvents: {
+        include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+        orderBy: { createdAt: 'desc' as const },
+      },
+    };
+  }
+
+  private availableQuantity(balance: {
+    onHandQty: Prisma.Decimal;
+    reservedQty: Prisma.Decimal;
+    quarantinedQty: Prisma.Decimal;
+  }) {
+    return balance.onHandQty.minus(balance.reservedQty).minus(balance.quarantinedQty);
+  }
+
+  private async recordOrderAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'SalesOrder',
+        entityId,
+        metadata,
+      },
+    });
   }
 
   private async toBaseQuantity(

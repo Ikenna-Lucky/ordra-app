@@ -82,4 +82,10 @@ export class SalesController {
   ) {
     return this.sales.returnOrder(tenantContextFromRequest(request), orderId, dto);
   }
+
+  @Post('orders/:orderId/reserve')
+  @RequirePermission('inventory.manage')
+  reserveApprovedOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.sales.reserveApprovedOrder(tenantContextFromRequest(request), orderId);
+  }
 }
