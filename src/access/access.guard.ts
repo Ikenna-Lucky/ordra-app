@@ -7,7 +7,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
-import { PrismaService } from '../database/prisma.service';
+import { AuthService } from '../auth/auth.service';
+import { AuthenticatedRequest } from '../auth/auth.types';
 import { REQUIRED_PERMISSION_KEY } from '../common/decorators/require-permission.decorator';
 import { OrdraPermissionKey } from './permissions';
 
@@ -15,7 +16,7 @@ import { OrdraPermissionKey } from './permissions';
 export class AccessGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly prisma: PrismaService
+    private readonly auth: AuthService
   ) {}
 
   async canActivate(context: ExecutionContext) {
@@ -28,38 +29,29 @@ export class AccessGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<Request>();
-    const tenantId = request.headers['x-tenant-id'];
-    const userId = request.headers['x-user-id'];
+    const request = context.switchToHttp().getRequest<Request>() as AuthenticatedRequest;
+    const session = await this.auth.findActiveSessionFromAuthorizationHeader(
+      request.headers.authorization
+    );
 
-    if (typeof tenantId !== 'string' || typeof userId !== 'string') {
-      throw new UnauthorizedException('x-tenant-id and x-user-id headers are required.');
+    if (!session) {
+      throw new UnauthorizedException('A valid bearer session is required.');
     }
 
-    const membership = await this.prisma.membership.findFirst({
-      where: {
-        tenantId,
-        userId,
-        status: 'ACTIVE',
-        roles: {
-          some: {
-            role: {
-              tenantId,
-              permissions: {
-                some: {
-                  permission: {
-                    key: requiredPermission
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      select: { id: true }
-    });
+    request.auth = {
+      sessionId: session.id,
+      tenantId: session.tenantId,
+      userId: session.userId,
+      membershipId: session.membershipId
+    };
 
-    if (!membership) {
+    const hasPermission = session.membership.roles.some(
+      ({ role }) =>
+        role.tenantId === session.tenantId &&
+        role.permissions.some(({ permission }) => permission.key === requiredPermission)
+    );
+
+    if (!hasPermission) {
       throw new ForbiddenException(`Missing required permission: ${requiredPermission}`);
     }
 

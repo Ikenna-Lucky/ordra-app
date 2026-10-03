@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import { AccessModule } from './access/access.module';
+import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
 import { appConfigValidation } from './config/app-config.validation';
 import { DatabaseModule } from './database/database.module';
@@ -33,6 +34,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     }),
     DatabaseModule,
     HealthModule,
+    AuthModule,
     TenancyModule,
     AccessModule,
     TenantsModule,

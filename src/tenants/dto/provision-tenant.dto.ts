@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class ProvisionTenantDto {
   @IsString()
@@ -15,6 +15,11 @@ export class ProvisionTenantDto {
   @IsString()
   @MaxLength(120)
   adminDisplayName!: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  adminPassword!: string;
 
   @IsOptional()
   @IsString()

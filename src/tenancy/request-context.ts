@@ -1,25 +1,17 @@
-import { BadRequestException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
+import { AuthenticatedRequest } from '../auth/auth.types';
 import { TenantContext } from './tenancy.service';
 
-function headerValue(value: string | string[] | undefined) {
-  return Array.isArray(value) ? value[0] : value;
-}
-
 export function tenantContextFromRequest(request: Request): TenantContext {
-  const tenantId = headerValue(request.headers['x-tenant-id']);
-  const userId = headerValue(request.headers['x-user-id']);
-  const branchId = headerValue(request.headers['x-branch-id']);
-  const warehouseId = headerValue(request.headers['x-warehouse-id']);
+  const authenticatedRequest = request as AuthenticatedRequest;
 
-  if (!tenantId) {
-    throw new BadRequestException('x-tenant-id header is required.');
+  if (authenticatedRequest.auth) {
+    return {
+      tenantId: authenticatedRequest.auth.tenantId,
+      userId: authenticatedRequest.auth.userId
+    };
   }
 
-  return {
-    tenantId,
-    userId,
-    branchId,
-    warehouseId
-  };
+  throw new UnauthorizedException('Authenticated tenant context is required.');
 }

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
+import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -11,10 +12,13 @@ import { ProvisionTenantDto } from './dto/provision-tenant.dto';
 export class TenantsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly passwords: PasswordService
   ) {}
 
   async provisionTenant(dto: ProvisionTenantDto) {
+    const passwordHash = await this.passwords.hashPassword(dto.adminPassword);
+
     const result = await this.prisma.$transaction(async (tx) => {
       for (const permission of ORDRA_PERMISSIONS) {
         await tx.permission.upsert({
@@ -52,10 +56,11 @@ export class TenantsService {
 
       const admin = await tx.user.upsert({
         where: { email: dto.adminEmail.toLowerCase() },
-        update: { displayName: dto.adminDisplayName },
+        update: { displayName: dto.adminDisplayName, passwordHash },
         create: {
           email: dto.adminEmail.toLowerCase(),
-          displayName: dto.adminDisplayName
+          displayName: dto.adminDisplayName,
+          passwordHash
         }
       });
 

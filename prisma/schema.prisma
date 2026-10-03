@@ -40,6 +40,7 @@ model Tenant {
   roles           Role[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
+  sessions        Session[]
 
   @@index([status])
 }
@@ -86,6 +87,7 @@ model User {
   updatedAt     DateTime     @updatedAt
   memberships   Membership[]
   auditEvents   AuditEvent[]
+  sessions      Session[]
 }
 
 model Membership {
@@ -98,6 +100,7 @@ model Membership {
   roles     MembershipRole[]
   branchScopes    MembershipBranchScope[]
   warehouseScopes MembershipWarehouseScope[]
+  sessions Session[]
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
@@ -177,6 +180,24 @@ model AuditEvent {
 
   @@index([tenantId, entityType, entityId])
   @@index([tenantId, createdAt])
+}
+
+model Session {
+  id           String     @id @default(uuid())
+  tenantId     String
+  tenant       Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  membershipId String
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+  tokenHash    String     @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([tenantId, userId])
+  @@index([expiresAt])
 }
 
 model IdempotencyKey {

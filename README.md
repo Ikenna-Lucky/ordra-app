@@ -10,6 +10,7 @@ This is the first backend foundation. It includes:
 - PostgreSQL Prisma schema.
 - Tenant, branch and warehouse foundation.
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
+- Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Audit event foundation.
 - Idempotency key foundation.
@@ -30,7 +31,10 @@ npm run start:dev
 
 ## Early API Surface
 
-- `POST /api/tenants/provision` provisions a new tenant with its first admin.
+- `POST /api/tenants/provision` provisions a new tenant with its first admin and `adminPassword`.
+- `POST /api/auth/login` signs in an active tenant member.
+- `GET /api/auth/me` returns the current bearer-session context.
+- `POST /api/auth/logout` revokes the current session.
 - `GET /api/tenants/current/structure` returns current tenant branches and warehouses.
 - `POST /api/tenants/current/branches` creates a branch.
 - `POST /api/tenants/current/warehouses` creates a warehouse.
@@ -43,11 +47,10 @@ npm run start:dev
 - `PATCH /api/identity/members/:membershipId/activate` activates a member.
 - `POST /api/identity/members/:membershipId/roles` assigns a role.
 
-Protected endpoints require:
+Protected endpoints require a session token from `POST /api/auth/login`:
 
 ```text
-x-tenant-id: <tenant id>
-x-user-id: <user id>
+Authorization: Bearer <access token>
 ```
 
-Real authentication is still pending; these headers are a development bridge for the RBAC foundation.
+The bootstrap provisioning endpoint is intentionally open for local setup. Production onboarding should put a platform-admin or invite-controlled gate in front of it.
