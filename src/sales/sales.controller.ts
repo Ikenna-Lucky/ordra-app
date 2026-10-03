@@ -8,6 +8,7 @@ import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -124,6 +125,16 @@ export class SalesController {
   @RequirePermission('sales.orders.manage')
   createCustomerReturn(@Req() request: Request, @Body() dto: CreateCustomerReturnDto) {
     return this.sales.createCustomerReturn(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('returns/:returnId/receive')
+  @RequirePermission('inventory.manage')
+  receiveCustomerReturn(
+    @Req() request: Request,
+    @Param('returnId') returnId: string,
+    @Body() dto: ReceiveCustomerReturnDto,
+  ) {
+    return this.sales.receiveCustomerReturn(tenantContextFromRequest(request), returnId, dto);
   }
 
   @Get('invoices/:invoiceId')

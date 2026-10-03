@@ -20,6 +20,7 @@ import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
+import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -249,6 +250,185 @@ export class SalesService {
         );
 
         return returnRecord;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async receiveCustomerReturn(
+    context: TenantContext,
+    returnId: string,
+    dto: ReceiveCustomerReturnDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnRecord = await tx.return.findFirst({
+          where: { id: returnId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!returnRecord) {
+          throw new NotFoundException('Return request not found for this tenant.');
+        }
+
+        if (returnRecord.returnType !== ReturnType.CUSTOMER_RETURN) {
+          throw new BadRequestException('Only customer returns can be received here.');
+        }
+
+        if (returnRecord.sourceType !== 'dispatch') {
+          throw new BadRequestException('Customer return must be linked to a dispatch.');
+        }
+
+        if (
+          returnRecord.status !== ReturnStatus.REQUESTED &&
+          returnRecord.status !== ReturnStatus.APPROVED &&
+          returnRecord.status !== ReturnStatus.RECEIVED
+        ) {
+          throw new BadRequestException('Return request is not open for receiving.');
+        }
+
+        const dispatch = await tx.dispatch.findFirst({
+          where: {
+            id: returnRecord.sourceId,
+            tenantId: context.tenantId,
+          },
+        });
+
+        if (!dispatch) {
+          throw new NotFoundException('Linked dispatch not found for this tenant.');
+        }
+
+        const linesById = new Map(returnRecord.lines.map((line) => [line.id, line]));
+        const seenLineIds = new Set<string>();
+
+        for (const line of dto.lines) {
+          if (seenLineIds.has(line.returnLineId)) {
+            throw new BadRequestException('Receive request cannot repeat the same return line.');
+          }
+          seenLineIds.add(line.returnLineId);
+
+          const returnLine = linesById.get(line.returnLineId);
+          if (!returnLine) {
+            throw new BadRequestException('Receive line must belong to the selected return.');
+          }
+
+          const receivedQty = new Prisma.Decimal(line.receivedQty);
+          const restockQty = new Prisma.Decimal(line.restockQty);
+          const writeOffQty = new Prisma.Decimal(line.writeOffQty);
+          const classifiedQty = restockQty.plus(writeOffQty);
+
+          if (receivedQty.lte(0)) {
+            throw new BadRequestException('Received quantity must be greater than zero.');
+          }
+
+          if (restockQty.lt(0) || writeOffQty.lt(0) || !classifiedQty.eq(receivedQty)) {
+            throw new BadRequestException(
+              'Restock and write-off quantities must add up to the received quantity.',
+            );
+          }
+
+          const remainingQty = returnLine.requestedQty.minus(returnLine.receivedQty);
+          if (receivedQty.gt(remainingQty)) {
+            throw new BadRequestException(
+              `Received quantity exceeds remaining return quantity for ${returnLine.product.sku}.`,
+            );
+          }
+
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: returnLine.productId,
+                warehouseId: dispatch.warehouseId,
+              },
+            },
+          });
+
+          if (!balance) {
+            throw new BadRequestException('No stock balance exists for the return warehouse.');
+          }
+
+          const balanceUpdate = await tx.stockBalance.updateMany({
+            where: { id: balance.id, version: balance.version },
+            data: {
+              onHandQty: balance.onHandQty.plus(receivedQty),
+              quarantinedQty: balance.quarantinedQty.plus(writeOffQty),
+              version: { increment: 1 },
+            },
+          });
+
+          if (balanceUpdate.count !== 1) {
+            throw new BadRequestException(
+              'Stock balance changed while receiving return. Please retry.',
+            );
+          }
+
+          await tx.returnLine.update({
+            where: { id: returnLine.id },
+            data: {
+              receivedQty: returnLine.receivedQty.plus(receivedQty),
+              restockedQty: returnLine.restockedQty.plus(restockQty),
+              writtenOffQty: returnLine.writtenOffQty.plus(writeOffQty),
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: returnLine.productId,
+              warehouseId: dispatch.warehouseId,
+              movementType: StockMovementType.RETURN_IN,
+              quantityDelta: receivedQty,
+              sourceType: 'customer_return',
+              sourceId: returnRecord.id,
+              reason: dto.note ?? `Customer return ${returnRecord.reference} received.`,
+              postedByUserId: context.userId,
+            },
+          });
+
+          if (writeOffQty.gt(0)) {
+            await tx.stockMovement.create({
+              data: {
+                tenantId: context.tenantId,
+                productId: returnLine.productId,
+                warehouseId: dispatch.warehouseId,
+                movementType: StockMovementType.QUARANTINE_IN,
+                quantityDelta: writeOffQty,
+                sourceType: 'customer_return',
+                sourceId: returnRecord.id,
+                reason:
+                  dto.note ??
+                  `Customer return ${returnRecord.reference} received into quarantine.`,
+                postedByUserId: context.userId,
+              },
+            });
+          }
+        }
+
+        const refreshedLines = await tx.returnLine.findMany({
+          where: { tenantId: context.tenantId, returnId: returnRecord.id },
+        });
+        const allLinesReceived = refreshedLines.every((line) =>
+          line.receivedQty.gte(line.requestedQty),
+        );
+
+        const updatedReturn = await tx.return.update({
+          where: { id: returnRecord.id },
+          data: {
+            status: allLinesReceived ? ReturnStatus.INSPECTED : ReturnStatus.RECEIVED,
+          },
+          include: this.returnInclude(),
+        });
+
+        await this.recordReturnAudit(tx, context, returnRecord.id, 'CUSTOMER_RETURN_RECEIVED', {
+          reference: returnRecord.reference,
+          dispatchId: dispatch.id,
+          warehouseId: dispatch.warehouseId,
+          lineCount: dto.lines.length,
+          fullyReceived: allLinesReceived,
+        });
+
+        return updatedReturn;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
