@@ -3,6 +3,6 @@ import { TenancyService } from './tenancy.service';
 
 @Module({
   providers: [TenancyService],
-  exports: [TenancyService]
+  exports: [TenancyService],
 })
 export class TenancyModule {}

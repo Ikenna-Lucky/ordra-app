@@ -9,6 +9,6 @@ import { TenantsService } from './tenants.service';
   imports: [AccessModule, AuditModule, AuthModule],
   controllers: [TenantsController],
   providers: [TenantsService],
-  exports: [TenantsService]
+  exports: [TenantsService],
 })
 export class TenantsModule {}

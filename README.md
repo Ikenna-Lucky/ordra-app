@@ -18,6 +18,7 @@ This is the first backend foundation. It includes:
 - Stock reservation and release workflow with transactional reserved quantity updates.
 - Warehouse transfer workflow for requested, dispatched and received stock movements.
 - Quarantine/hold workflow for stock inspection or issue resolution.
+- Stock count workflow for snapshotting warehouse quantities, recording physical counts and posting variances.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -83,6 +84,11 @@ npm run start:dev
 - `POST /api/inventory/transfers/:transferId/receive` receives transfer stock into destination warehouse.
 - `POST /api/inventory/quarantine` moves available stock into quarantine.
 - `POST /api/inventory/quarantine/release` releases quarantined stock back to availability.
+- `GET /api/inventory/counts` lists stock counts and count lines.
+- `POST /api/inventory/counts` creates a stock count from product snapshots in a warehouse.
+- `PATCH /api/inventory/counts/:countId/lines/:lineId` records a physical quantity and variance.
+- `POST /api/inventory/counts/:countId/submit` submits a completed count for posting.
+- `POST /api/inventory/counts/:countId/post` posts stock count variances as adjustment movements.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

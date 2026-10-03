@@ -9,6 +9,6 @@ import { MasterDataService } from './master-data.service';
   imports: [AccessModule, AuthModule, AuditModule],
   controllers: [MasterDataController],
   providers: [MasterDataService],
-  exports: [MasterDataService]
+  exports: [MasterDataService],
 })
 export class MasterDataModule {}

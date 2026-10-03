@@ -10,7 +10,7 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<Request>() as AuthenticatedRequest;
     const session = await this.auth.findActiveSessionFromAuthorizationHeader(
-      request.headers.authorization
+      request.headers.authorization,
     );
 
     if (!session) {
@@ -21,7 +21,7 @@ export class AuthGuard implements CanActivate {
       sessionId: session.id,
       tenantId: session.tenantId,
       userId: session.userId,
-      membershipId: session.membershipId
+      membershipId: session.membershipId,
     };
 
     return true;

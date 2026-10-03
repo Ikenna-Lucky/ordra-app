@@ -10,6 +10,6 @@ import { SessionTokenService } from './session-token.service';
   imports: [AuditModule],
   controllers: [AuthController],
   providers: [AuthService, AuthGuard, PasswordService, SessionTokenService],
-  exports: [AuthService, AuthGuard, PasswordService, SessionTokenService]
+  exports: [AuthService, AuthGuard, PasswordService, SessionTokenService],
 })
 export class AuthModule {}

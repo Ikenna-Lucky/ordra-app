@@ -9,7 +9,7 @@ export function tenantContextFromRequest(request: Request): TenantContext {
   if (authenticatedRequest.auth) {
     return {
       tenantId: authenticatedRequest.auth.tenantId,
-      userId: authenticatedRequest.auth.userId
+      userId: authenticatedRequest.auth.userId,
     };
   }
 

@@ -1,52 +1,52 @@
 export const ORDRA_PERMISSIONS = [
   {
     key: 'tenant.structure.manage',
-    description: 'Manage tenant branches, warehouses and operating structure.'
+    description: 'Manage tenant branches, warehouses and operating structure.',
   },
   {
     key: 'identity.members.manage',
-    description: 'Invite users, manage tenant memberships and assign access scopes.'
+    description: 'Invite users, manage tenant memberships and assign access scopes.',
   },
   {
     key: 'access.roles.read',
-    description: 'View roles and permissions.'
+    description: 'View roles and permissions.',
   },
   {
     key: 'access.roles.manage',
-    description: 'Create roles and assign permissions.'
+    description: 'Create roles and assign permissions.',
   },
   {
     key: 'audit.events.read',
-    description: 'View tenant audit events.'
+    description: 'View tenant audit events.',
   },
   {
     key: 'inventory.read',
-    description: 'View inventory and warehouse availability.'
+    description: 'View inventory and warehouse availability.',
   },
   {
     key: 'inventory.manage',
-    description: 'Manage stock movements, adjustments, holds and transfers.'
+    description: 'Manage stock movements, adjustments, holds and transfers.',
   },
   {
     key: 'master_data.read',
-    description: 'View products, units, categories, customers and suppliers.'
+    description: 'View products, units, categories, customers and suppliers.',
   },
   {
     key: 'master_data.manage',
-    description: 'Create and manage products, units, categories, customers and suppliers.'
+    description: 'Create and manage products, units, categories, customers and suppliers.',
   },
   {
     key: 'sales.orders.manage',
-    description: 'Create and manage sales orders.'
+    description: 'Create and manage sales orders.',
   },
   {
     key: 'sales.orders.approve',
-    description: 'Approve sales orders and commercial exceptions.'
+    description: 'Approve sales orders and commercial exceptions.',
   },
   {
     key: 'finance.ledger.manage',
-    description: 'Manage journals, postings, payments and finance controls.'
-  }
+    description: 'Manage journals, postings, payments and finance controls.',
+  },
 ] as const;
 
 export type OrdraPermissionKey = (typeof ORDRA_PERMISSIONS)[number]['key'];

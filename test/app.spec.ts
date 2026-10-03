@@ -9,7 +9,7 @@ describe('AppModule', () => {
   it('compiles', async () => {
     const { AppModule } = await import('../src/app.module');
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule]
+      imports: [AppModule],
     }).compile();
 
     expect(moduleRef).toBeDefined();

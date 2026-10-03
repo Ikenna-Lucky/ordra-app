@@ -13,11 +13,13 @@ export class IdempotencyService {
           tenantId: context.tenantId,
           key,
           requestHash,
-          status: 'IN_PROGRESS'
-        }
+          status: 'IN_PROGRESS',
+        },
       });
     } catch {
-      throw new ConflictException('This request is already being processed or was already handled.');
+      throw new ConflictException(
+        'This request is already being processed or was already handled.',
+      );
     }
   }
 }

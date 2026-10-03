@@ -8,7 +8,7 @@ import {
   Max,
   MaxLength,
   Min,
-  ValidateNested
+  ValidateNested,
 } from 'class-validator';
 
 export class CreateStockTransferLineDto {

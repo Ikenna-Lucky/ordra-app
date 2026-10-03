@@ -35,7 +35,7 @@ export class IdentityController {
   assignRole(
     @Req() request: Request,
     @Param('membershipId') membershipId: string,
-    @Body() dto: AssignRoleDto
+    @Body() dto: AssignRoleDto,
   ) {
     return this.identity.assignRole(tenantContextFromRequest(request), membershipId, dto);
   }

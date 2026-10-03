@@ -22,8 +22,8 @@ export class AuditService {
         action: input.action,
         entityType: input.entityType,
         entityId: input.entityId,
-        metadata: input.metadata ?? {}
-      }
+        metadata: input.metadata ?? {},
+      },
     });
   }
 }

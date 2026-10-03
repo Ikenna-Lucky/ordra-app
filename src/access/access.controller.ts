@@ -35,12 +35,12 @@ export class AccessController {
   grantPermission(
     @Req() request: Request,
     @Param('roleId') roleId: string,
-    @Body() dto: GrantPermissionDto
+    @Body() dto: GrantPermissionDto,
   ) {
     return this.access.grantPermission(
       tenantContextFromRequest(request),
       roleId,
-      dto.permissionKey
+      dto.permissionKey,
     );
   }
 }

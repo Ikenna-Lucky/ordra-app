@@ -87,6 +87,14 @@ enum StockTransferStatus {
   CANCELLED
 }
 
+enum StockCountStatus {
+  DRAFT
+  COUNTING
+  SUBMITTED
+  POSTED
+  CANCELLED
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -115,6 +123,8 @@ model Tenant {
   stockReservations StockReservation[]
   stockTransfers  StockTransfer[]
   stockTransferLines StockTransferLine[]
+  stockCounts     StockCount[]
+  stockCountLines StockCountLine[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -155,6 +165,7 @@ model Warehouse {
   stockReservations StockReservation[]
   sourceStockTransfers StockTransfer[] @relation("SourceWarehouseTransfers")
   destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
+  stockCounts StockCount[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -173,6 +184,8 @@ model User {
   stockMovements StockMovement[]
   stockReservations StockReservation[]
   requestedStockTransfers StockTransfer[] @relation("RequestedStockTransfers")
+  countedStockCounts StockCount[] @relation("CountedStockCounts")
+  postedStockCounts StockCount[] @relation("PostedStockCounts")
 }
 
 model Membership {
@@ -340,6 +353,7 @@ model Product {
   stockMovements    StockMovement[]
   stockReservations StockReservation[]
   stockTransferLines StockTransferLine[]
+  stockCountLines StockCountLine[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -593,6 +607,47 @@ model StockTransferLine {
   updatedAt       DateTime      @updatedAt
 
   @@index([tenantId, stockTransferId])
+  @@index([tenantId, productId])
+}
+
+model StockCount {
+  id              String           @id @default(uuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference       String
+  warehouseId     String
+  warehouse       Warehouse        @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status          StockCountStatus @default(DRAFT)
+  countStartedAt  DateTime?
+  countedByUserId String?
+  countedByUser   User?            @relation("CountedStockCounts", fields: [countedByUserId], references: [id], onDelete: SetNull)
+  postedAt        DateTime?
+  postedByUserId  String?
+  postedByUser    User?            @relation("PostedStockCounts", fields: [postedByUserId], references: [id], onDelete: SetNull)
+  lines           StockCountLine[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, warehouseId, status])
+}
+
+model StockCountLine {
+  id                String     @id @default(uuid())
+  tenantId          String
+  tenant            Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  stockCountId      String
+  stockCount        StockCount @relation(fields: [stockCountId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  systemQtySnapshot Decimal    @db.Decimal(18, 6)
+  physicalQty       Decimal?   @db.Decimal(18, 6)
+  varianceQty       Decimal?   @db.Decimal(18, 6)
+  reason            String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@unique([stockCountId, productId])
   @@index([tenantId, productId])
 }
 

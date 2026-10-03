@@ -18,7 +18,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      validate: appConfigValidation
+      validate: appConfigValidation,
     }),
     LoggerModule.forRoot({
       pinoHttp: {
@@ -28,11 +28,11 @@ import { TenancyModule } from './tenancy/tenancy.module';
             ? {
                 target: 'pino-pretty',
                 options: {
-                  singleLine: true
-                }
+                  singleLine: true,
+                },
               }
-            : undefined
-      }
+            : undefined,
+      },
     }),
     DatabaseModule,
     HealthModule,
@@ -44,7 +44,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     MasterDataModule,
     InventoryModule,
     AuditModule,
-    IdempotencyModule
-  ]
+    IdempotencyModule,
+  ],
 })
 export class AppModule {}

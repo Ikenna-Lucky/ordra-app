@@ -9,6 +9,6 @@ import { InventoryService } from './inventory.service';
   imports: [AccessModule, AuthModule, AuditModule],
   controllers: [InventoryController],
   providers: [InventoryService],
-  exports: [InventoryService]
+  exports: [InventoryService],
 })
 export class InventoryModule {}

@@ -9,6 +9,6 @@ import { AccessService } from './access.service';
   imports: [AuditModule, AuthModule],
   controllers: [AccessController],
   providers: [AccessService, AccessGuard],
-  exports: [AccessService, AccessGuard]
+  exports: [AccessService, AccessGuard],
 })
 export class AccessModule {}

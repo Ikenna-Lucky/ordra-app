@@ -9,7 +9,7 @@ import { ORDRA_PERMISSIONS } from './permissions';
 export class AccessService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
   ) {}
 
   async syncSystemPermissions() {
@@ -18,15 +18,15 @@ export class AccessService {
         this.prisma.permission.upsert({
           where: { key: permission.key },
           update: { description: permission.description },
-          create: permission
-        })
-      )
+          create: permission,
+        }),
+      ),
     );
   }
 
   async listPermissions() {
     return this.prisma.permission.findMany({
-      orderBy: { key: 'asc' }
+      orderBy: { key: 'asc' },
     });
   }
 
@@ -35,10 +35,10 @@ export class AccessService {
       where: { tenantId: context.tenantId },
       include: {
         permissions: {
-          include: { permission: true }
-        }
+          include: { permission: true },
+        },
       },
-      orderBy: { name: 'asc' }
+      orderBy: { name: 'asc' },
     });
   }
 
@@ -53,23 +53,23 @@ export class AccessService {
         permissions: {
           create: (dto.permissionKeys ?? []).map((key) => ({
             permission: {
-              connect: { key }
-            }
-          }))
-        }
+              connect: { key },
+            },
+          })),
+        },
       },
       include: {
         permissions: {
-          include: { permission: true }
-        }
-      }
+          include: { permission: true },
+        },
+      },
     });
 
     await this.audit.record(context, {
       action: 'ROLE_CREATED',
       entityType: 'Role',
       entityId: role.id,
-      metadata: { name: role.name }
+      metadata: { name: role.name },
     });
 
     return role;
@@ -77,7 +77,7 @@ export class AccessService {
 
   async grantPermission(context: TenantContext, roleId: string, permissionKey: string) {
     const role = await this.prisma.role.findFirst({
-      where: { id: roleId, tenantId: context.tenantId }
+      where: { id: roleId, tenantId: context.tenantId },
     });
 
     if (!role) {
@@ -90,24 +90,26 @@ export class AccessService {
       where: {
         roleId_permissionId: {
           roleId,
-          permissionId: (await this.prisma.permission.findUniqueOrThrow({
-            where: { key: permissionKey },
-            select: { id: true }
-          })).id
-        }
+          permissionId: (
+            await this.prisma.permission.findUniqueOrThrow({
+              where: { key: permissionKey },
+              select: { id: true },
+            })
+          ).id,
+        },
       },
       update: {},
       create: {
         role: { connect: { id: roleId } },
-        permission: { connect: { key: permissionKey } }
-      }
+        permission: { connect: { key: permissionKey } },
+      },
     });
 
     await this.audit.record(context, {
       action: 'ROLE_PERMISSION_GRANTED',
       entityType: 'Role',
       entityId: roleId,
-      metadata: { permissionKey }
+      metadata: { permissionKey },
     });
 
     return rolePermission;

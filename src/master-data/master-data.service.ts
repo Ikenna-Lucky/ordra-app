@@ -17,13 +17,13 @@ import { CreateUnitDto } from './dto/create-unit.dto';
 export class MasterDataService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
   ) {}
 
   listUnits(context: TenantContext) {
     return this.prisma.unitOfMeasure.findMany({
       where: { tenantId: context.tenantId },
-      orderBy: [{ isActive: 'desc' }, { code: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { code: 'asc' }],
     });
   }
 
@@ -33,15 +33,15 @@ export class MasterDataService {
         tenantId: context.tenantId,
         code: dto.code.toUpperCase(),
         name: dto.name,
-        baseDimension: dto.baseDimension ?? 'count'
-      }
+        baseDimension: dto.baseDimension ?? 'count',
+      },
     });
 
     await this.audit.record(context, {
       action: 'UNIT_CREATED',
       entityType: 'UnitOfMeasure',
       entityId: unit.id,
-      metadata: { code: unit.code, name: unit.name }
+      metadata: { code: unit.code, name: unit.name },
     });
 
     return unit;
@@ -50,7 +50,7 @@ export class MasterDataService {
   listProductCategories(context: TenantContext) {
     return this.prisma.productCategory.findMany({
       where: { tenantId: context.tenantId },
-      orderBy: [{ isActive: 'desc' }, { name: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
   }
 
@@ -59,15 +59,15 @@ export class MasterDataService {
       data: {
         tenantId: context.tenantId,
         name: dto.name,
-        code: dto.code?.toUpperCase()
-      }
+        code: dto.code?.toUpperCase(),
+      },
     });
 
     await this.audit.record(context, {
       action: 'PRODUCT_CATEGORY_CREATED',
       entityType: 'ProductCategory',
       entityId: category.id,
-      metadata: { code: category.code, name: category.name }
+      metadata: { code: category.code, name: category.name },
     });
 
     return category;
@@ -78,9 +78,9 @@ export class MasterDataService {
       where: { tenantId: context.tenantId },
       include: {
         category: true,
-        baseUnit: true
+        baseUnit: true,
       },
-      orderBy: [{ isActive: 'desc' }, { sku: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { sku: 'asc' }],
     });
   }
 
@@ -101,19 +101,19 @@ export class MasterDataService {
         productType: dto.productType ?? 'STOCKED',
         sellingPriceMinor: dto.sellingPriceMinor,
         currencyCode: dto.currencyCode ?? 'NGN',
-        reorderLevel: dto.reorderLevel ?? 0
+        reorderLevel: dto.reorderLevel ?? 0,
       },
       include: {
         category: true,
-        baseUnit: true
-      }
+        baseUnit: true,
+      },
     });
 
     await this.audit.record(context, {
       action: 'PRODUCT_CREATED',
       entityType: 'Product',
       entityId: product.id,
-      metadata: { sku: product.sku, name: product.name, productType: product.productType }
+      metadata: { sku: product.sku, name: product.name, productType: product.productType },
     });
 
     return product;
@@ -139,7 +139,7 @@ export class MasterDataService {
     return this.prisma.chartAccount.findMany({
       where: { tenantId: context.tenantId },
       include: { parent: true },
-      orderBy: [{ accountType: 'asc' }, { code: 'asc' }]
+      orderBy: [{ accountType: 'asc' }, { code: 'asc' }],
     });
   }
 
@@ -155,15 +155,15 @@ export class MasterDataService {
         name: dto.name,
         accountType: dto.accountType,
         parentId: dto.parentId,
-        isPosting: dto.isPosting ?? true
-      }
+        isPosting: dto.isPosting ?? true,
+      },
     });
 
     await this.audit.record(context, {
       action: 'CHART_ACCOUNT_CREATED',
       entityType: 'ChartAccount',
       entityId: account.id,
-      metadata: { code: account.code, name: account.name, accountType: account.accountType }
+      metadata: { code: account.code, name: account.name, accountType: account.accountType },
     });
 
     return account;
@@ -172,7 +172,7 @@ export class MasterDataService {
   listTaxCodes(context: TenantContext) {
     return this.prisma.taxCode.findMany({
       where: { tenantId: context.tenantId },
-      orderBy: [{ isActive: 'desc' }, { code: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { code: 'asc' }],
     });
   }
 
@@ -192,8 +192,8 @@ export class MasterDataService {
         taxType: dto.taxType,
         rateBasisPoints: dto.rateBasisPoints,
         effectiveFrom,
-        effectiveTo
-      }
+        effectiveTo,
+      },
     });
 
     await this.audit.record(context, {
@@ -203,8 +203,8 @@ export class MasterDataService {
       metadata: {
         code: taxCode.code,
         taxType: taxCode.taxType,
-        rateBasisPoints: taxCode.rateBasisPoints
-      }
+        rateBasisPoints: taxCode.rateBasisPoints,
+      },
     });
 
     return taxCode;
@@ -214,7 +214,7 @@ export class MasterDataService {
     return this.prisma.bankAccount.findMany({
       where: { tenantId: context.tenantId },
       include: { ledgerAccount: true },
-      orderBy: [{ isActive: 'desc' }, { name: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
   }
 
@@ -230,15 +230,15 @@ export class MasterDataService {
         bankName: dto.bankName,
         accountNumberMasked: dto.accountNumberMasked,
         currencyCode: dto.currencyCode ?? 'NGN',
-        ledgerAccountId: dto.ledgerAccountId
-      }
+        ledgerAccountId: dto.ledgerAccountId,
+      },
     });
 
     await this.audit.record(context, {
       action: 'BANK_ACCOUNT_CREATED',
       entityType: 'BankAccount',
       entityId: bankAccount.id,
-      metadata: { name: bankAccount.name, bankName: bankAccount.bankName }
+      metadata: { name: bankAccount.name, bankName: bankAccount.bankName },
     });
 
     return bankAccount;
@@ -248,7 +248,7 @@ export class MasterDataService {
     return this.prisma.priceList.findMany({
       where: { tenantId: context.tenantId },
       include: { items: { include: { product: true } } },
-      orderBy: [{ isActive: 'desc' }, { code: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { code: 'asc' }],
     });
   }
 
@@ -259,15 +259,15 @@ export class MasterDataService {
         name: dto.name,
         code: dto.code.toUpperCase(),
         currencyCode: dto.currencyCode ?? 'NGN',
-        isDefault: dto.isDefault ?? false
-      }
+        isDefault: dto.isDefault ?? false,
+      },
     });
 
     await this.audit.record(context, {
       action: 'PRICE_LIST_CREATED',
       entityType: 'PriceList',
       entityId: priceList.id,
-      metadata: { code: priceList.code, name: priceList.name, isDefault: priceList.isDefault }
+      metadata: { code: priceList.code, name: priceList.name, isDefault: priceList.isDefault },
     });
 
     return priceList;
@@ -276,7 +276,7 @@ export class MasterDataService {
   async createPriceListItem(
     context: TenantContext,
     priceListId: string,
-    dto: CreatePriceListItemDto
+    dto: CreatePriceListItemDto,
   ) {
     await this.assertPriceList(context, priceListId);
     await this.assertProduct(context, dto.productId);
@@ -295,9 +295,9 @@ export class MasterDataService {
         productId: dto.productId,
         unitPriceMinor: dto.unitPriceMinor,
         effectiveFrom,
-        effectiveTo
+        effectiveTo,
       },
-      include: { product: true, priceList: true }
+      include: { product: true, priceList: true },
     });
 
     await this.audit.record(context, {
@@ -307,8 +307,8 @@ export class MasterDataService {
       metadata: {
         priceListId,
         productId: dto.productId,
-        unitPriceMinor: dto.unitPriceMinor
-      }
+        unitPriceMinor: dto.unitPriceMinor,
+      },
     });
 
     return item;
@@ -318,13 +318,17 @@ export class MasterDataService {
     return this.prisma.partner.findMany({
       where: {
         tenantId: context.tenantId,
-        partnerType: { in: partnerTypes }
+        partnerType: { in: partnerTypes },
       },
-      orderBy: [{ isActive: 'desc' }, { name: 'asc' }]
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
   }
 
-  private async createPartner(context: TenantContext, partnerType: PartnerType, dto: CreatePartnerDto) {
+  private async createPartner(
+    context: TenantContext,
+    partnerType: PartnerType,
+    dto: CreatePartnerDto,
+  ) {
     const partner = await this.prisma.partner.create({
       data: {
         tenantId: context.tenantId,
@@ -339,15 +343,15 @@ export class MasterDataService {
         state: dto.state,
         countryCode: dto.countryCode ?? 'NG',
         currencyCode: dto.currencyCode ?? 'NGN',
-        paymentTermsDays: dto.paymentTermsDays ?? 0
-      }
+        paymentTermsDays: dto.paymentTermsDays ?? 0,
+      },
     });
 
     await this.audit.record(context, {
       action: `${partnerType}_CREATED`,
       entityType: 'Partner',
       entityId: partner.id,
-      metadata: { code: partner.code, name: partner.name, partnerType }
+      metadata: { code: partner.code, name: partner.name, partnerType },
     });
 
     return partner;
@@ -355,7 +359,7 @@ export class MasterDataService {
 
   private async assertCategory(context: TenantContext, categoryId: string) {
     const category = await this.prisma.productCategory.findFirst({
-      where: { id: categoryId, tenantId: context.tenantId, isActive: true }
+      where: { id: categoryId, tenantId: context.tenantId, isActive: true },
     });
 
     if (!category) {
@@ -365,7 +369,7 @@ export class MasterDataService {
 
   private async assertUnit(context: TenantContext, unitId: string) {
     const unit = await this.prisma.unitOfMeasure.findFirst({
-      where: { id: unitId, tenantId: context.tenantId, isActive: true }
+      where: { id: unitId, tenantId: context.tenantId, isActive: true },
     });
 
     if (!unit) {
@@ -375,7 +379,7 @@ export class MasterDataService {
 
   private async assertProduct(context: TenantContext, productId: string) {
     const product = await this.prisma.product.findFirst({
-      where: { id: productId, tenantId: context.tenantId, isActive: true }
+      where: { id: productId, tenantId: context.tenantId, isActive: true },
     });
 
     if (!product) {
@@ -385,7 +389,7 @@ export class MasterDataService {
 
   private async assertChartAccount(context: TenantContext, accountId: string) {
     const account = await this.prisma.chartAccount.findFirst({
-      where: { id: accountId, tenantId: context.tenantId, isActive: true }
+      where: { id: accountId, tenantId: context.tenantId, isActive: true },
     });
 
     if (!account) {
@@ -395,7 +399,7 @@ export class MasterDataService {
 
   private async assertPriceList(context: TenantContext, priceListId: string) {
     const priceList = await this.prisma.priceList.findFirst({
-      where: { id: priceListId, tenantId: context.tenantId, isActive: true }
+      where: { id: priceListId, tenantId: context.tenantId, isActive: true },
     });
 
     if (!priceList) {

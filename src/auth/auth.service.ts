@@ -13,13 +13,13 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly passwords: PasswordService,
-    private readonly sessionTokens: SessionTokenService
+    private readonly sessionTokens: SessionTokenService,
   ) {}
 
   async login(dto: LoginDto) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { slug: dto.tenantSlug },
-      select: { id: true, status: true, slug: true }
+      select: { id: true, status: true, slug: true },
     });
 
     if (!tenant || tenant.status !== 'ACTIVE') {
@@ -27,7 +27,7 @@ export class AuthService {
     }
 
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase() }
+      where: { email: dto.email.toLowerCase() },
     });
 
     if (!user?.passwordHash) {
@@ -44,9 +44,9 @@ export class AuthService {
       where: {
         tenantId: tenant.id,
         userId: user.id,
-        status: 'ACTIVE'
+        status: 'ACTIVE',
       },
-      select: { id: true }
+      select: { id: true },
     });
 
     if (!membership) {
@@ -63,8 +63,8 @@ export class AuthService {
         userId: user.id,
         membershipId: membership.id,
         tokenHash,
-        expiresAt
-      }
+        expiresAt,
+      },
     });
 
     await this.audit.record(
@@ -73,15 +73,15 @@ export class AuthService {
         action: 'SESSION_CREATED',
         entityType: 'Session',
         entityId: session.id,
-        metadata: { tenantSlug: tenant.slug, expiresAt: expiresAt.toISOString() }
-      }
+        metadata: { tenantSlug: tenant.slug, expiresAt: expiresAt.toISOString() },
+      },
     );
 
     return {
       accessToken: token,
       expiresAt,
       tenantId: tenant.id,
-      userId: user.id
+      userId: user.id,
     };
   }
 
@@ -98,7 +98,7 @@ export class AuthService {
         revokedAt: null,
         expiresAt: { gt: new Date() },
         tenant: { status: 'ACTIVE' },
-        membership: { status: 'ACTIVE' }
+        membership: { status: 'ACTIVE' },
       },
       include: {
         user: true,
@@ -110,22 +110,22 @@ export class AuthService {
                 role: {
                   include: {
                     permissions: {
-                      include: { permission: true }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+                      include: { permission: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
   }
 
   async revokeSession(sessionId: string) {
     const session = await this.prisma.session.update({
       where: { id: sessionId },
-      data: { revokedAt: new Date() }
+      data: { revokedAt: new Date() },
     });
 
     await this.audit.record(
@@ -133,8 +133,8 @@ export class AuthService {
       {
         action: 'SESSION_REVOKED',
         entityType: 'Session',
-        entityId: session.id
-      }
+        entityId: session.id,
+      },
     );
 
     return { revoked: true };

@@ -13,7 +13,7 @@ export class TenantsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
-    private readonly passwords: PasswordService
+    private readonly passwords: PasswordService,
   ) {}
 
   async provisionTenant(dto: ProvisionTenantDto) {
@@ -24,7 +24,7 @@ export class TenantsService {
         await tx.permission.upsert({
           where: { key: permission.key },
           update: { description: permission.description },
-          create: permission
+          create: permission,
         });
       }
 
@@ -33,16 +33,16 @@ export class TenantsService {
           name: dto.tenantName,
           slug: dto.tenantSlug,
           countryCode: 'NG',
-          baseCurrency: 'NGN'
-        }
+          baseCurrency: 'NGN',
+        },
       });
 
       const branch = await tx.branch.create({
         data: {
           tenantId: tenant.id,
           name: dto.branchName ?? 'Main Branch',
-          code: dto.branchCode ?? 'MAIN'
-        }
+          code: dto.branchCode ?? 'MAIN',
+        },
       });
 
       const warehouse = await tx.warehouse.create({
@@ -50,8 +50,8 @@ export class TenantsService {
           tenantId: tenant.id,
           branchId: branch.id,
           name: dto.warehouseName ?? 'Main Warehouse',
-          code: dto.warehouseCode ?? 'MAIN'
-        }
+          code: dto.warehouseCode ?? 'MAIN',
+        },
       });
 
       const admin = await tx.user.upsert({
@@ -60,8 +60,8 @@ export class TenantsService {
         create: {
           email: dto.adminEmail.toLowerCase(),
           displayName: dto.adminDisplayName,
-          passwordHash
-        }
+          passwordHash,
+        },
       });
 
       const adminRole = await tx.role.create({
@@ -72,10 +72,10 @@ export class TenantsService {
           isSystem: true,
           permissions: {
             create: ORDRA_PERMISSIONS.map((permission) => ({
-              permission: { connect: { key: permission.key } }
-            }))
-          }
-        }
+              permission: { connect: { key: permission.key } },
+            })),
+          },
+        },
       });
 
       const membership = await tx.membership.create({
@@ -85,20 +85,20 @@ export class TenantsService {
           status: 'ACTIVE',
           roles: {
             create: {
-              roleId: adminRole.id
-            }
+              roleId: adminRole.id,
+            },
           },
           branchScopes: {
             create: {
-              branchId: branch.id
-            }
+              branchId: branch.id,
+            },
           },
           warehouseScopes: {
             create: {
-              warehouseId: warehouse.id
-            }
-          }
-        }
+              warehouseId: warehouse.id,
+            },
+          },
+        },
       });
 
       await tx.auditEvent.create({
@@ -111,9 +111,9 @@ export class TenantsService {
           metadata: {
             tenantSlug: tenant.slug,
             branchCode: branch.code,
-            warehouseCode: warehouse.code
-          }
-        }
+            warehouseCode: warehouse.code,
+          },
+        },
       });
 
       return { tenant, branch, warehouse, admin, adminRole, membership };
@@ -127,8 +127,8 @@ export class TenantsService {
       where: { id: context.tenantId },
       include: {
         branches: { orderBy: { code: 'asc' } },
-        warehouses: { orderBy: { code: 'asc' } }
-      }
+        warehouses: { orderBy: { code: 'asc' } },
+      },
     });
 
     if (!tenant) {
@@ -143,15 +143,15 @@ export class TenantsService {
       data: {
         tenantId: context.tenantId,
         name: dto.name,
-        code: dto.code
-      }
+        code: dto.code,
+      },
     });
 
     await this.audit.record(context, {
       action: 'BRANCH_CREATED',
       entityType: 'Branch',
       entityId: branch.id,
-      metadata: { code: branch.code, name: branch.name }
+      metadata: { code: branch.code, name: branch.name },
     });
 
     return branch;
@@ -160,7 +160,7 @@ export class TenantsService {
   async createWarehouse(context: TenantContext, dto: CreateWarehouseDto) {
     if (dto.branchId) {
       const branch = await this.prisma.branch.findFirst({
-        where: { id: dto.branchId, tenantId: context.tenantId }
+        where: { id: dto.branchId, tenantId: context.tenantId },
       });
 
       if (!branch) {
@@ -173,15 +173,15 @@ export class TenantsService {
         tenantId: context.tenantId,
         branchId: dto.branchId,
         name: dto.name,
-        code: dto.code
-      }
+        code: dto.code,
+      },
     });
 
     await this.audit.record(context, {
       action: 'WAREHOUSE_CREATED',
       entityType: 'Warehouse',
       entityId: warehouse.id,
-      metadata: { code: warehouse.code, name: warehouse.name }
+      metadata: { code: warehouse.code, name: warehouse.name },
     });
 
     return warehouse;
