@@ -3,8 +3,11 @@ import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
+import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
+import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -87,5 +90,59 @@ export class SalesController {
   @RequirePermission('inventory.manage')
   reserveApprovedOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.sales.reserveApprovedOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/dispatch')
+  @RequirePermission('inventory.manage')
+  dispatchReservedOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DispatchSalesOrderDto,
+  ) {
+    return this.sales.dispatchReservedOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Get('invoices')
+  @RequirePermission('sales.orders.read')
+  listInvoices(@Req() request: Request) {
+    return this.sales.listInvoices(tenantContextFromRequest(request));
+  }
+
+  @Get('returns')
+  @RequirePermission('sales.orders.read')
+  listReturns(@Req() request: Request) {
+    return this.sales.listReturns(tenantContextFromRequest(request));
+  }
+
+  @Get('returns/:returnId')
+  @RequirePermission('sales.orders.read')
+  getReturn(@Req() request: Request, @Param('returnId') returnId: string) {
+    return this.sales.getReturn(tenantContextFromRequest(request), returnId);
+  }
+
+  @Post('returns/customer')
+  @RequirePermission('sales.orders.manage')
+  createCustomerReturn(@Req() request: Request, @Body() dto: CreateCustomerReturnDto) {
+    return this.sales.createCustomerReturn(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('invoices/:invoiceId')
+  @RequirePermission('sales.orders.read')
+  getInvoice(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
+    return this.sales.getInvoice(tenantContextFromRequest(request), invoiceId);
+  }
+
+  @Post('dispatches/:dispatchId/invoice')
+  @RequirePermission('finance.ledger.manage')
+  generateInvoiceFromDispatch(
+    @Req() request: Request,
+    @Param('dispatchId') dispatchId: string,
+    @Body() dto: GenerateInvoiceDto,
+  ) {
+    return this.sales.generateInvoiceFromDispatch(
+      tenantContextFromRequest(request),
+      dispatchId,
+      dto,
+    );
   }
 }
