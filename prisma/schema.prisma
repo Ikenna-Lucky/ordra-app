@@ -41,6 +41,21 @@ enum PartnerType {
   BOTH
 }
 
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum TaxType {
+  VAT
+  WITHHOLDING
+  EXEMPT
+  OTHER
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -57,7 +72,13 @@ model Tenant {
   productCategories ProductCategory[]
   unitsOfMeasure  UnitOfMeasure[]
   products        Product[]
+  productUnitConversions ProductUnitConversion[]
   partners        Partner[]
+  chartAccounts   ChartAccount[]
+  taxCodes        TaxCode[]
+  bankAccounts    BankAccount[]
+  priceLists      PriceList[]
+  priceListItems  PriceListItem[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -270,6 +291,7 @@ model Product {
   costingMethod     CostingMethod @default(MOVING_WEIGHTED_AVERAGE)
   isActive          Boolean       @default(true)
   conversions       ProductUnitConversion[]
+  priceListItems    PriceListItem[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -281,6 +303,7 @@ model Product {
 model ProductUnitConversion {
   id         String        @id @default(uuid())
   tenantId   String
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   productId  String
   product    Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   fromUnitId String
@@ -318,6 +341,97 @@ model Partner {
   @@unique([tenantId, code])
   @@index([tenantId, partnerType, isActive])
   @@index([tenantId, name])
+}
+
+model ChartAccount {
+  id        String      @id @default(uuid())
+  tenantId  String
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code      String
+  name      String
+  accountType AccountType
+  parentId  String?
+  parent    ChartAccount? @relation("ChartAccountParent", fields: [parentId], references: [id], onDelete: Restrict)
+  children  ChartAccount[] @relation("ChartAccountParent")
+  bankAccounts BankAccount[]
+  isPosting Boolean     @default(true)
+  isActive  Boolean     @default(true)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, accountType, isActive])
+}
+
+model TaxCode {
+  id              String    @id @default(uuid())
+  tenantId        String
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code            String
+  name            String
+  taxType         TaxType
+  rateBasisPoints Int?
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, taxType, isActive])
+}
+
+model BankAccount {
+  id                  String   @id @default(uuid())
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name                String
+  bankName            String?
+  accountNumberMasked String?
+  currencyCode        String   @default("NGN")
+  ledgerAccountId     String?
+  ledgerAccount       ChartAccount? @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive])
+}
+
+model PriceList {
+  id           String          @id @default(uuid())
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name         String
+  code         String
+  currencyCode String          @default("NGN")
+  isDefault    Boolean         @default(false)
+  isActive     Boolean         @default(true)
+  items        PriceListItem[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+model PriceListItem {
+  id             String    @id @default(uuid())
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  priceListId    String
+  priceList      PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  unitPriceMinor Int
+  effectiveFrom  DateTime  @default(now())
+  effectiveTo    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([priceListId, productId, effectiveFrom])
+  @@index([tenantId, productId])
 }
 
 model IdempotencyKey {

@@ -1,11 +1,16 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
+import { CreateBankAccountDto } from './dto/create-bank-account.dto';
+import { CreateChartAccountDto } from './dto/create-chart-account.dto';
 import { CreatePartnerDto } from './dto/create-partner.dto';
+import { CreatePriceListItemDto } from './dto/create-price-list-item.dto';
+import { CreatePriceListDto } from './dto/create-price-list.dto';
 import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
+import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { MasterDataService } from './master-data.service';
 
@@ -72,5 +77,63 @@ export class MasterDataController {
   @RequirePermission('master_data.manage')
   createSupplier(@Req() request: Request, @Body() dto: CreatePartnerDto) {
     return this.masterData.createSupplier(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('chart-accounts')
+  @RequirePermission('master_data.read')
+  listChartAccounts(@Req() request: Request) {
+    return this.masterData.listChartAccounts(tenantContextFromRequest(request));
+  }
+
+  @Post('chart-accounts')
+  @RequirePermission('master_data.manage')
+  createChartAccount(@Req() request: Request, @Body() dto: CreateChartAccountDto) {
+    return this.masterData.createChartAccount(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('tax-codes')
+  @RequirePermission('master_data.read')
+  listTaxCodes(@Req() request: Request) {
+    return this.masterData.listTaxCodes(tenantContextFromRequest(request));
+  }
+
+  @Post('tax-codes')
+  @RequirePermission('master_data.manage')
+  createTaxCode(@Req() request: Request, @Body() dto: CreateTaxCodeDto) {
+    return this.masterData.createTaxCode(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('bank-accounts')
+  @RequirePermission('master_data.read')
+  listBankAccounts(@Req() request: Request) {
+    return this.masterData.listBankAccounts(tenantContextFromRequest(request));
+  }
+
+  @Post('bank-accounts')
+  @RequirePermission('master_data.manage')
+  createBankAccount(@Req() request: Request, @Body() dto: CreateBankAccountDto) {
+    return this.masterData.createBankAccount(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('price-lists')
+  @RequirePermission('master_data.read')
+  listPriceLists(@Req() request: Request) {
+    return this.masterData.listPriceLists(tenantContextFromRequest(request));
+  }
+
+  @Post('price-lists')
+  @RequirePermission('master_data.manage')
+  createPriceList(@Req() request: Request, @Body() dto: CreatePriceListDto) {
+    return this.masterData.createPriceList(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('price-lists/:priceListId/items')
+  @RequirePermission('master_data.manage')
+  createPriceListItem(
+    @Req() request: Request,
+    @Param('priceListId') priceListId: string,
+    @Body() dto: CreatePriceListItemDto,
+  ) {
+    return this.masterData.createPriceListItem(tenantContextFromRequest(request), priceListId, dto);
   }
 }

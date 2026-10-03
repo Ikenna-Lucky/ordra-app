@@ -13,6 +13,7 @@ This is the first backend foundation. It includes:
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
+- Commercial and finance setup data for chart accounts, tax codes, bank accounts and price lists.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -57,6 +58,15 @@ npm run start:dev
 - `POST /api/master-data/customers` creates a customer.
 - `GET /api/master-data/suppliers` lists suppliers.
 - `POST /api/master-data/suppliers` creates a supplier.
+- `GET /api/master-data/chart-accounts` lists chart accounts.
+- `POST /api/master-data/chart-accounts` creates a chart account.
+- `GET /api/master-data/tax-codes` lists tax codes.
+- `POST /api/master-data/tax-codes` creates a tax code.
+- `GET /api/master-data/bank-accounts` lists bank accounts.
+- `POST /api/master-data/bank-accounts` creates a bank account.
+- `GET /api/master-data/price-lists` lists price lists and items.
+- `POST /api/master-data/price-lists` creates a price list.
+- `POST /api/master-data/price-lists/:priceListId/items` creates a price list item.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
