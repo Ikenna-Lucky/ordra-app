@@ -7,6 +7,7 @@ import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
@@ -109,6 +110,18 @@ export class SalesController {
     return this.sales.listInvoices(tenantContextFromRequest(request));
   }
 
+  @Get('credit-notes')
+  @RequirePermission('sales.orders.read')
+  listCreditNotes(@Req() request: Request) {
+    return this.sales.listCreditNotes(tenantContextFromRequest(request));
+  }
+
+  @Get('credit-notes/:creditNoteId')
+  @RequirePermission('sales.orders.read')
+  getCreditNote(@Req() request: Request, @Param('creditNoteId') creditNoteId: string) {
+    return this.sales.getCreditNote(tenantContextFromRequest(request), creditNoteId);
+  }
+
   @Get('returns')
   @RequirePermission('sales.orders.read')
   listReturns(@Req() request: Request) {
@@ -135,6 +148,20 @@ export class SalesController {
     @Body() dto: ReceiveCustomerReturnDto,
   ) {
     return this.sales.receiveCustomerReturn(tenantContextFromRequest(request), returnId, dto);
+  }
+
+  @Post('returns/:returnId/credit-note')
+  @RequirePermission('finance.ledger.manage')
+  generateCreditNoteFromReturn(
+    @Req() request: Request,
+    @Param('returnId') returnId: string,
+    @Body() dto: GenerateCreditNoteDto,
+  ) {
+    return this.sales.generateCreditNoteFromReturn(
+      tenantContextFromRequest(request),
+      returnId,
+      dto,
+    );
   }
 
   @Get('invoices/:invoiceId')

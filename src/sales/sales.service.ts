@@ -19,6 +19,7 @@ import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
@@ -112,6 +113,27 @@ export class SalesService {
     }
 
     return invoice;
+  }
+
+  listCreditNotes(context: TenantContext) {
+    return this.prisma.creditNote.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.creditNoteInclude(),
+      orderBy: { creditNoteDate: 'desc' },
+    });
+  }
+
+  async getCreditNote(context: TenantContext, creditNoteId: string) {
+    const creditNote = await this.prisma.creditNote.findFirst({
+      where: { id: creditNoteId, tenantId: context.tenantId },
+      include: this.creditNoteInclude(),
+    });
+
+    if (!creditNote) {
+      throw new NotFoundException('Credit note not found for this tenant.');
+    }
+
+    return creditNote;
   }
 
   listReturns(context: TenantContext) {
@@ -429,6 +451,182 @@ export class SalesService {
         });
 
         return updatedReturn;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async generateCreditNoteFromReturn(
+    context: TenantContext,
+    returnId: string,
+    dto: GenerateCreditNoteDto,
+  ) {
+    const creditNoteDate = dto.creditNoteDate ? new Date(dto.creditNoteDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnRecord = await tx.return.findFirst({
+          where: { id: returnId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!returnRecord) {
+          throw new NotFoundException('Return request not found for this tenant.');
+        }
+
+        if (returnRecord.returnType !== ReturnType.CUSTOMER_RETURN) {
+          throw new BadRequestException('Only customer returns can generate customer credit notes.');
+        }
+
+        if (returnRecord.status !== ReturnStatus.INSPECTED) {
+          throw new BadRequestException('Only fully inspected customer returns can be credited.');
+        }
+
+        if (returnRecord.sourceType !== 'dispatch') {
+          throw new BadRequestException('Customer return must be linked to a dispatch.');
+        }
+
+        const invoice = await tx.invoice.findFirst({
+          where: {
+            id: dto.invoiceId,
+            tenantId: context.tenantId,
+            dispatchId: returnRecord.sourceId,
+          },
+          include: { lines: true },
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found for this return dispatch.');
+        }
+
+        if (invoice.status === 'CANCELLED' || invoice.status === 'REVERSED') {
+          throw new BadRequestException('Cancelled or reversed invoices cannot be credited.');
+        }
+
+        const existingCreditNote = await tx.creditNote.findUnique({
+          where: {
+            tenantId_returnId: {
+              tenantId: context.tenantId,
+              returnId: returnRecord.id,
+            },
+          },
+        });
+
+        if (existingCreditNote) {
+          throw new BadRequestException('Return already has a credit note.');
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReference = await tx.creditNote.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Credit note reference already exists for this tenant.');
+        }
+
+        const invoiceLinesByDispatchLineId = new Map(
+          invoice.lines.map((line) => [line.dispatchLineId, line]),
+        );
+        const creditLineDrafts = [];
+
+        for (const returnLine of returnRecord.lines) {
+          const creditQty = returnLine.receivedQty.minus(returnLine.creditedQty);
+
+          if (creditQty.lte(0)) {
+            continue;
+          }
+
+          const invoiceLine = invoiceLinesByDispatchLineId.get(returnLine.sourceLineId);
+          if (!invoiceLine) {
+            throw new BadRequestException('Return line does not match an invoice line.');
+          }
+
+          if (creditQty.gt(invoiceLine.quantity)) {
+            throw new BadRequestException(
+              `Credit quantity exceeds invoiced quantity for ${returnLine.product.sku}.`,
+            );
+          }
+
+          const ratio = creditQty.div(invoiceLine.quantity);
+          const lineSubtotalMinor = Math.round(invoiceLine.lineSubtotalMinor * ratio.toNumber());
+          const taxTotalMinor = Math.round(invoiceLine.taxTotalMinor * ratio.toNumber());
+          const lineTotalMinor = lineSubtotalMinor + taxTotalMinor;
+
+          creditLineDrafts.push({
+            tenantId: context.tenantId,
+            invoiceLineId: invoiceLine.id,
+            returnLineId: returnLine.id,
+            productId: returnLine.productId,
+            descriptionSnapshot: invoiceLine.descriptionSnapshot,
+            quantity: creditQty,
+            unitPriceMinor: invoiceLine.unitPriceMinor,
+            taxCodeId: invoiceLine.taxCodeId,
+            lineSubtotalMinor,
+            taxTotalMinor,
+            lineTotalMinor,
+          });
+
+          await tx.returnLine.update({
+            where: { id: returnLine.id },
+            data: { creditedQty: returnLine.creditedQty.plus(creditQty) },
+          });
+        }
+
+        if (creditLineDrafts.length === 0) {
+          throw new BadRequestException('Return has no uncredited received quantity.');
+        }
+
+        const totals = this.calculateInvoiceTotals(creditLineDrafts);
+
+        if (totals.grandTotalMinor <= 0) {
+          throw new BadRequestException('Credit note total must be greater than zero.');
+        }
+
+        const creditNote = await tx.creditNote.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            customerId: invoice.customerId,
+            invoiceId: invoice.id,
+            returnId: returnRecord.id,
+            creditNoteDate,
+            currencyCode: invoice.currencyCode,
+            subtotalMinor: totals.subtotalMinor,
+            taxTotalMinor: totals.taxTotalMinor,
+            grandTotalMinor: totals.grandTotalMinor,
+            reason: dto.reason ?? returnRecord.reason,
+            lines: { create: creditLineDrafts },
+          },
+          include: this.creditNoteInclude(),
+        });
+
+        await tx.return.update({
+          where: { id: returnRecord.id },
+          data: { status: ReturnStatus.CREDITED },
+        });
+
+        await this.recordCreditNoteAudit(
+          tx,
+          context,
+          creditNote.id,
+          'CREDIT_NOTE_GENERATED_FROM_RETURN',
+          {
+            creditNoteReference: creditNote.reference,
+            invoiceId: invoice.id,
+            invoiceReference: invoice.reference,
+            returnId: returnRecord.id,
+            returnReference: returnRecord.reference,
+            grandTotalMinor: creditNote.grandTotalMinor,
+          },
+        );
+
+        return creditNote;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -1357,6 +1555,23 @@ export class SalesService {
       partner: true,
       approvedByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true } },
+      creditNote: true,
+    };
+  }
+
+  private creditNoteInclude() {
+    return {
+      customer: true,
+      invoice: true,
+      returnRecord: true,
+      lines: {
+        include: {
+          product: true,
+          taxCode: true,
+          invoiceLine: true,
+          returnLine: true,
+        },
+      },
     };
   }
 
@@ -1419,6 +1634,25 @@ export class SalesService {
         userId: context.userId,
         action,
         entityType: 'Return',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private async recordCreditNoteAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'CreditNote',
         entityId,
         metadata,
       },
