@@ -79,6 +79,14 @@ enum StockReservationStatus {
   CANCELLED
 }
 
+enum StockTransferStatus {
+  REQUESTED
+  DISPATCHED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -105,6 +113,8 @@ model Tenant {
   stockBalances   StockBalance[]
   stockMovements  StockMovement[]
   stockReservations StockReservation[]
+  stockTransfers  StockTransfer[]
+  stockTransferLines StockTransferLine[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -143,6 +153,8 @@ model Warehouse {
   stockBalances StockBalance[]
   stockMovements StockMovement[]
   stockReservations StockReservation[]
+  sourceStockTransfers StockTransfer[] @relation("SourceWarehouseTransfers")
+  destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -160,6 +172,7 @@ model User {
   sessions      Session[]
   stockMovements StockMovement[]
   stockReservations StockReservation[]
+  requestedStockTransfers StockTransfer[] @relation("RequestedStockTransfers")
 }
 
 model Membership {
@@ -326,6 +339,7 @@ model Product {
   stockBalances     StockBalance[]
   stockMovements    StockMovement[]
   stockReservations StockReservation[]
+  stockTransferLines StockTransferLine[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -537,6 +551,49 @@ model StockReservation {
 
   @@index([tenantId, productId, warehouseId, status])
   @@index([tenantId, sourceType, sourceId])
+}
+
+model StockTransfer {
+  id                     String              @id @default(uuid())
+  tenantId               String
+  tenant                 Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference              String
+  sourceWarehouseId      String
+  sourceWarehouse        Warehouse           @relation("SourceWarehouseTransfers", fields: [sourceWarehouseId], references: [id], onDelete: Restrict)
+  destinationWarehouseId String
+  destinationWarehouse   Warehouse           @relation("DestinationWarehouseTransfers", fields: [destinationWarehouseId], references: [id], onDelete: Restrict)
+  status                 StockTransferStatus @default(REQUESTED)
+  requestedByUserId      String?
+  requestedByUser        User?               @relation("RequestedStockTransfers", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  dispatchedAt           DateTime?
+  receivedAt             DateTime?
+  lines                  StockTransferLine[]
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, sourceWarehouseId])
+  @@index([tenantId, destinationWarehouseId])
+}
+
+model StockTransferLine {
+  id              String        @id @default(uuid())
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  stockTransferId String
+  stockTransfer   StockTransfer @relation(fields: [stockTransferId], references: [id], onDelete: Cascade)
+  productId       String
+  product         Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  requestedQty    Decimal       @db.Decimal(18, 6)
+  dispatchedQty   Decimal       @default(0) @db.Decimal(18, 6)
+  receivedQty     Decimal       @default(0) @db.Decimal(18, 6)
+  resolvedLossQty Decimal       @default(0) @db.Decimal(18, 6)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([tenantId, stockTransferId])
+  @@index([tenantId, productId])
 }
 
 model IdempotencyKey {

@@ -16,6 +16,7 @@ This is the first backend foundation. It includes:
 - Commercial and finance setup data for chart accounts, tax codes, bank accounts and price lists.
 - Inventory foundation for stock balances, movement history, availability and opening/adjustment postings.
 - Stock reservation and release workflow with transactional reserved quantity updates.
+- Warehouse transfer workflow for requested, dispatched and received stock movements.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -75,6 +76,10 @@ npm run start:dev
 - `GET /api/inventory/reservations` lists stock reservations.
 - `POST /api/inventory/reservations` reserves available stock.
 - `POST /api/inventory/reservations/:reservationId/release` releases reserved stock.
+- `GET /api/inventory/transfers` lists warehouse transfers.
+- `POST /api/inventory/transfers` creates a warehouse transfer.
+- `POST /api/inventory/transfers/:transferId/dispatch` dispatches transfer stock from source warehouse.
+- `POST /api/inventory/transfers/:transferId/receive` receives transfer stock into destination warehouse.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

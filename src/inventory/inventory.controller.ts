@@ -4,6 +4,7 @@ import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateStockReservationDto } from './dto/create-stock-reservation.dto';
+import { CreateStockTransferDto } from './dto/create-stock-transfer.dto';
 import { PostStockAdjustmentDto } from './dto/post-stock-adjustment.dto';
 import { ReleaseStockReservationDto } from './dto/release-stock-reservation.dto';
 import { InventoryService } from './inventory.service';
@@ -55,5 +56,29 @@ export class InventoryController {
       reservationId,
       dto
     );
+  }
+
+  @Get('transfers')
+  @RequirePermission('inventory.read')
+  listTransfers(@Req() request: Request) {
+    return this.inventory.listTransfers(tenantContextFromRequest(request));
+  }
+
+  @Post('transfers')
+  @RequirePermission('inventory.manage')
+  createTransfer(@Req() request: Request, @Body() dto: CreateStockTransferDto) {
+    return this.inventory.createTransfer(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('transfers/:transferId/dispatch')
+  @RequirePermission('inventory.manage')
+  dispatchTransfer(@Req() request: Request, @Param('transferId') transferId: string) {
+    return this.inventory.dispatchTransfer(tenantContextFromRequest(request), transferId);
+  }
+
+  @Post('transfers/:transferId/receive')
+  @RequirePermission('inventory.manage')
+  receiveTransfer(@Req() request: Request, @Param('transferId') transferId: string) {
+    return this.inventory.receiveTransfer(tenantContextFromRequest(request), transferId);
   }
 }

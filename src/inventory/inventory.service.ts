@@ -3,6 +3,7 @@ import { Prisma, StockMovementType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { CreateStockTransferDto } from './dto/create-stock-transfer.dto';
 import { CreateStockReservationDto } from './dto/create-stock-reservation.dto';
 import { PostStockAdjustmentDto } from './dto/post-stock-adjustment.dto';
 import { ReleaseStockReservationDto } from './dto/release-stock-reservation.dto';
@@ -255,6 +256,280 @@ export class InventoryService {
         });
 
         return { reservation: updatedReservation, movement };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+  }
+
+  listTransfers(context: TenantContext) {
+    return this.prisma.stockTransfer.findMany({
+      where: { tenantId: context.tenantId },
+      include: {
+        sourceWarehouse: true,
+        destinationWarehouse: true,
+        lines: { include: { product: true } }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+  }
+
+  async createTransfer(context: TenantContext, dto: CreateStockTransferDto) {
+    if (dto.sourceWarehouseId === dto.destinationWarehouseId) {
+      throw new BadRequestException('Source and destination warehouses must be different.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertWarehouse(context, dto.sourceWarehouseId, tx);
+      await this.assertWarehouse(context, dto.destinationWarehouseId, tx);
+
+      for (const line of dto.lines) {
+        await this.assertProduct(context, line.productId, tx);
+      }
+
+      const transfer = await tx.stockTransfer.create({
+        data: {
+          tenantId: context.tenantId,
+          reference: dto.reference.toUpperCase(),
+          sourceWarehouseId: dto.sourceWarehouseId,
+          destinationWarehouseId: dto.destinationWarehouseId,
+          requestedByUserId: context.userId,
+          lines: {
+            create: dto.lines.map((line) => ({
+              tenantId: context.tenantId,
+              productId: line.productId,
+              requestedQty: new Prisma.Decimal(line.requestedQty)
+            }))
+          }
+        },
+        include: { lines: true }
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'STOCK_TRANSFER_CREATED',
+          entityType: 'StockTransfer',
+          entityId: transfer.id,
+          metadata: {
+            reference: transfer.reference,
+            sourceWarehouseId: dto.sourceWarehouseId,
+            destinationWarehouseId: dto.destinationWarehouseId,
+            lineCount: dto.lines.length
+          }
+        }
+      });
+
+      return transfer;
+    });
+  }
+
+  async dispatchTransfer(context: TenantContext, transferId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const transfer = await tx.stockTransfer.findFirst({
+          where: { id: transferId, tenantId: context.tenantId },
+          include: { lines: true }
+        });
+
+        if (!transfer) {
+          throw new NotFoundException('Stock transfer not found for this tenant.');
+        }
+
+        if (transfer.status !== 'REQUESTED') {
+          throw new BadRequestException('Only requested transfers can be dispatched.');
+        }
+
+        for (const line of transfer.lines) {
+          const sourceBalance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: transfer.sourceWarehouseId
+              }
+            }
+          });
+
+          if (!sourceBalance) {
+            throw new BadRequestException('Source warehouse has no balance for one or more products.');
+          }
+
+          const availableQty = this.availableQuantity(sourceBalance);
+
+          if (availableQty.lt(line.requestedQty)) {
+            throw new BadRequestException('Insufficient available stock to dispatch transfer.');
+          }
+
+          const sourceUpdate = await tx.stockBalance.updateMany({
+            where: { id: sourceBalance.id, version: sourceBalance.version },
+            data: {
+              onHandQty: sourceBalance.onHandQty.minus(line.requestedQty),
+              version: { increment: 1 }
+            }
+          });
+
+          if (sourceUpdate.count !== 1) {
+            throw new BadRequestException('Source stock changed while dispatching. Please retry.');
+          }
+
+          await tx.stockBalance.upsert({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: transfer.destinationWarehouseId
+              }
+            },
+            update: {
+              inTransitInQty: { increment: line.requestedQty },
+              version: { increment: 1 }
+            },
+            create: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: transfer.destinationWarehouseId,
+              inTransitInQty: line.requestedQty
+            }
+          });
+
+          await tx.stockTransferLine.update({
+            where: { id: line.id },
+            data: { dispatchedQty: line.requestedQty }
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: transfer.sourceWarehouseId,
+              movementType: StockMovementType.TRANSFER_OUT,
+              quantityDelta: line.requestedQty.negated(),
+              sourceType: 'stock_transfer',
+              sourceId: transfer.id,
+              reason: `Transfer ${transfer.reference} dispatched.`,
+              postedByUserId: context.userId
+            }
+          });
+        }
+
+        const updatedTransfer = await tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            status: 'DISPATCHED',
+            dispatchedAt: new Date()
+          },
+          include: { lines: true }
+        });
+
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'STOCK_TRANSFER_DISPATCHED',
+            entityType: 'StockTransfer',
+            entityId: transfer.id,
+            metadata: { reference: transfer.reference }
+          }
+        });
+
+        return updatedTransfer;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+  }
+
+  async receiveTransfer(context: TenantContext, transferId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const transfer = await tx.stockTransfer.findFirst({
+          where: { id: transferId, tenantId: context.tenantId },
+          include: { lines: true }
+        });
+
+        if (!transfer) {
+          throw new NotFoundException('Stock transfer not found for this tenant.');
+        }
+
+        if (transfer.status !== 'DISPATCHED' && transfer.status !== 'PARTIALLY_RECEIVED') {
+          throw new BadRequestException('Only dispatched transfers can be received.');
+        }
+
+        for (const line of transfer.lines) {
+          const remainingQty = line.dispatchedQty.minus(line.receivedQty).minus(line.resolvedLossQty);
+
+          if (remainingQty.lte(0)) {
+            continue;
+          }
+
+          const destinationBalance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: transfer.destinationWarehouseId
+              }
+            }
+          });
+
+          if (!destinationBalance || destinationBalance.inTransitInQty.lt(remainingQty)) {
+            throw new BadRequestException('Destination in-transit quantity is insufficient.');
+          }
+
+          const destinationUpdate = await tx.stockBalance.updateMany({
+            where: { id: destinationBalance.id, version: destinationBalance.version },
+            data: {
+              inTransitInQty: destinationBalance.inTransitInQty.minus(remainingQty),
+              onHandQty: destinationBalance.onHandQty.plus(remainingQty),
+              version: { increment: 1 }
+            }
+          });
+
+          if (destinationUpdate.count !== 1) {
+            throw new BadRequestException('Destination stock changed while receiving. Please retry.');
+          }
+
+          await tx.stockTransferLine.update({
+            where: { id: line.id },
+            data: { receivedQty: line.receivedQty.plus(remainingQty) }
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: transfer.destinationWarehouseId,
+              movementType: StockMovementType.TRANSFER_IN,
+              quantityDelta: remainingQty,
+              sourceType: 'stock_transfer',
+              sourceId: transfer.id,
+              reason: `Transfer ${transfer.reference} received.`,
+              postedByUserId: context.userId
+            }
+          });
+        }
+
+        const updatedTransfer = await tx.stockTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            status: 'RECEIVED',
+            receivedAt: new Date()
+          },
+          include: { lines: true }
+        });
+
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'STOCK_TRANSFER_RECEIVED',
+            entityType: 'StockTransfer',
+            entityId: transfer.id,
+            metadata: { reference: transfer.reference }
+          }
+        });
+
+        return updatedTransfer;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     );
