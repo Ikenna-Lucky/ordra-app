@@ -19,6 +19,9 @@ This is the first backend foundation. It includes:
 - Warehouse transfer workflow for requested, dispatched and received stock movements.
 - Quarantine/hold workflow for stock inspection or issue resolution.
 - Stock count workflow for snapshotting warehouse quantities, recording physical counts and posting variances.
+- Sales order foundation for draft orders, line totals, submission and cancellation.
+- Sales order approval decisions with append-only approval event history.
+- Sales order stock reservation for approved orders with shortage detection.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -89,6 +92,16 @@ npm run start:dev
 - `PATCH /api/inventory/counts/:countId/lines/:lineId` records a physical quantity and variance.
 - `POST /api/inventory/counts/:countId/submit` submits a completed count for posting.
 - `POST /api/inventory/counts/:countId/post` posts stock count variances as adjustment movements.
+- `GET /api/sales/orders` lists sales orders with customer, branch, warehouse and lines.
+- `GET /api/sales/orders/:orderId` returns a sales order detail.
+- `POST /api/sales/orders` creates a draft sales order.
+- `PATCH /api/sales/orders/:orderId` updates a draft sales order.
+- `POST /api/sales/orders/:orderId/submit` submits a draft order for approval.
+- `POST /api/sales/orders/:orderId/cancel` cancels a draft or awaiting-approval order.
+- `POST /api/sales/orders/:orderId/approve` approves a pending sales order.
+- `POST /api/sales/orders/:orderId/reject` rejects a pending sales order.
+- `POST /api/sales/orders/:orderId/return` returns a pending sales order to draft for correction.
+- `POST /api/sales/orders/:orderId/reserve` reserves available stock for an approved sales order or marks shortage.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

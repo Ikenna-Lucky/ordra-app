@@ -1,0 +1,801 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  PartnerType,
+  Prisma,
+  SalesOrderApprovalDecision,
+  SalesOrderApprovalStatus,
+  SalesOrderReservationStatus,
+  SalesOrderStatus,
+  StockBalance,
+  StockMovementType,
+  StockReservation,
+} from '@prisma/client';
+import { PrismaService } from '../database/prisma.service';
+import { TenantContext } from '../tenancy/tenancy.service';
+import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
+import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
+import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
+
+type SalesOrderLineInput = CreateSalesOrderLineDto;
+type ReservationShortage = {
+  salesOrderLineId: string;
+  productId: string;
+  requiredQty: string;
+  availableQty: string;
+};
+type ReservationContext = {
+  balance: StockBalance;
+  requiredQty: Prisma.Decimal;
+  availableQty: Prisma.Decimal;
+};
+
+@Injectable()
+export class SalesService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  listOrders(context: TenantContext) {
+    return this.prisma.salesOrder.findMany({
+      where: { tenantId: context.tenantId },
+      include: {
+        customer: true,
+        branch: true,
+        warehouse: true,
+        lines: { include: { product: true, unit: true, taxCode: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getOrder(context: TenantContext, orderId: string) {
+    const order = await this.prisma.salesOrder.findFirst({
+      where: { id: orderId, tenantId: context.tenantId },
+      include: {
+        customer: true,
+        branch: true,
+        warehouse: true,
+        createdByUser: { select: { id: true, email: true, displayName: true } },
+        lines: { include: { product: true, unit: true, taxCode: true } },
+        approvalEvents: {
+          include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Sales order not found for this tenant.');
+    }
+
+    return order;
+  }
+
+  async createOrder(context: TenantContext, dto: CreateSalesOrderDto) {
+    const orderDate = dto.orderDate ? new Date(dto.orderDate) : new Date();
+    const dueDate = dto.dueDate ? new Date(dto.dueDate) : undefined;
+
+    this.assertDateOrder(orderDate, dueDate);
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertCustomer(context, dto.customerId, tx);
+      await this.assertBranch(context, dto.branchId, tx);
+      await this.assertWarehouse(context, dto.warehouseId, tx, dto.branchId);
+
+      const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
+      const totals = this.calculateTotals(lineDrafts);
+
+      const order = await tx.salesOrder.create({
+        data: {
+          tenantId: context.tenantId,
+          reference: dto.reference.toUpperCase(),
+          customerId: dto.customerId,
+          branchId: dto.branchId,
+          warehouseId: dto.warehouseId,
+          orderDate,
+          dueDate,
+          currencyCode: dto.currencyCode ?? 'NGN',
+          subtotalMinor: totals.subtotalMinor,
+          taxTotalMinor: totals.taxTotalMinor,
+          grandTotalMinor: totals.grandTotalMinor,
+          createdByUserId: context.userId,
+          lines: { create: lineDrafts },
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SALES_ORDER_CREATED',
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: {
+            reference: order.reference,
+            customerId: dto.customerId,
+            lineCount: dto.lines.length,
+            grandTotalMinor: order.grandTotalMinor,
+          },
+        },
+      });
+
+      return order;
+    });
+  }
+
+  async updateDraftOrder(context: TenantContext, orderId: string, dto: UpdateSalesOrderDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+        include: { lines: true },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sales order not found for this tenant.');
+      }
+
+      if (order.status !== SalesOrderStatus.DRAFT) {
+        throw new BadRequestException('Only draft sales orders can be updated.');
+      }
+
+      const orderDate = dto.orderDate ? new Date(dto.orderDate) : undefined;
+      const dueDate = dto.dueDate ? new Date(dto.dueDate) : undefined;
+
+      if (orderDate || dueDate) {
+        this.assertDateOrder(orderDate ?? order.orderDate, dueDate ?? order.dueDate ?? undefined);
+      }
+
+      if (dto.customerId) {
+        await this.assertCustomer(context, dto.customerId, tx);
+      }
+
+      const targetBranchId = dto.branchId ?? order.branchId;
+      const targetWarehouseId = dto.warehouseId ?? order.warehouseId;
+
+      if (dto.branchId) {
+        await this.assertBranch(context, dto.branchId, tx);
+      }
+
+      await this.assertWarehouse(context, targetWarehouseId, tx, targetBranchId);
+
+      const lineDrafts = dto.lines ? await this.buildLineDrafts(context, dto.lines, tx) : undefined;
+      const totals = lineDrafts ? this.calculateTotals(lineDrafts) : undefined;
+
+      if (lineDrafts) {
+        await tx.salesOrderLine.deleteMany({
+          where: { salesOrderId: order.id, tenantId: context.tenantId },
+        });
+      }
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          customerId: dto.customerId,
+          branchId: dto.branchId,
+          warehouseId: dto.warehouseId,
+          orderDate,
+          dueDate,
+          currencyCode: dto.currencyCode,
+          subtotalMinor: totals?.subtotalMinor,
+          taxTotalMinor: totals?.taxTotalMinor,
+          grandTotalMinor: totals?.grandTotalMinor,
+          version: { increment: 1 },
+          lines: lineDrafts ? { create: lineDrafts } : undefined,
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SALES_ORDER_UPDATED',
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: {
+            reference: order.reference,
+            version: updatedOrder.version,
+            lineCount: updatedOrder.lines.length,
+          },
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  async submitOrder(context: TenantContext, orderId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+        include: { lines: true },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sales order not found for this tenant.');
+      }
+
+      if (order.status !== SalesOrderStatus.DRAFT) {
+        throw new BadRequestException('Only draft sales orders can be submitted.');
+      }
+
+      if (order.lines.length === 0) {
+        throw new BadRequestException('Sales order must have at least one line before submission.');
+      }
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          status: SalesOrderStatus.AWAITING_APPROVAL,
+          approvalStatus: 'PENDING',
+          version: { increment: 1 },
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SALES_ORDER_SUBMITTED',
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: { reference: order.reference, grandTotalMinor: order.grandTotalMinor },
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  async cancelOrder(context: TenantContext, orderId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sales order not found for this tenant.');
+      }
+
+      if (order.status !== SalesOrderStatus.DRAFT && order.status !== SalesOrderStatus.AWAITING_APPROVAL) {
+        throw new BadRequestException('Only draft or awaiting approval orders can be cancelled.');
+      }
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          status: SalesOrderStatus.CANCELLED,
+          version: { increment: 1 },
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SALES_ORDER_CANCELLED',
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: { reference: order.reference },
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  async reserveApprovedOrder(context: TenantContext, orderId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const order = await tx.salesOrder.findFirst({
+          where: { id: orderId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!order) {
+          throw new NotFoundException('Sales order not found for this tenant.');
+        }
+
+        if (order.status !== SalesOrderStatus.APPROVED) {
+          throw new BadRequestException('Only approved sales orders can reserve stock.');
+        }
+
+        if (
+          order.reservationStatus !== SalesOrderReservationStatus.NOT_RESERVED &&
+          order.reservationStatus !== SalesOrderReservationStatus.SHORTAGE
+        ) {
+          throw new BadRequestException('Sales order has already been reserved or released.');
+        }
+
+        const stockedLines = order.lines.filter((line) => line.product.productType === 'STOCKED');
+
+        if (stockedLines.length === 0) {
+          const updatedOrder = await tx.salesOrder.update({
+            where: { id: order.id },
+            data: {
+              reservationStatus: SalesOrderReservationStatus.RESERVED,
+              version: { increment: 1 },
+            },
+            include: this.orderInclude(),
+          });
+
+          await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVED', {
+            reference: order.reference,
+            stockedLineCount: 0,
+          });
+
+          return { order: updatedOrder, reservations: [], shortages: [] };
+        }
+
+        const shortages: ReservationShortage[] = [];
+        const balanceByLineId = new Map<string, ReservationContext>();
+
+        for (const line of stockedLines) {
+          const requiredQty = line.baseQty.minus(line.reservedQty).minus(line.cancelledQty);
+
+          if (requiredQty.lte(0)) {
+            continue;
+          }
+
+          const balance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: line.productId,
+                warehouseId: order.warehouseId,
+              },
+            },
+          });
+
+          if (!balance) {
+            shortages.push({
+              salesOrderLineId: line.id,
+              productId: line.productId,
+              requiredQty: requiredQty.toString(),
+              availableQty: '0',
+            });
+            continue;
+          }
+
+          const availableQty = this.availableQuantity(balance);
+          balanceByLineId.set(line.id, { balance, requiredQty, availableQty });
+
+          if (availableQty.lt(requiredQty)) {
+            shortages.push({
+              salesOrderLineId: line.id,
+              productId: line.productId,
+              requiredQty: requiredQty.toString(),
+              availableQty: availableQty.toString(),
+            });
+          }
+        }
+
+        if (shortages.length > 0) {
+          const updatedOrder = await tx.salesOrder.update({
+            where: { id: order.id },
+            data: {
+              reservationStatus: SalesOrderReservationStatus.SHORTAGE,
+              version: { increment: 1 },
+            },
+            include: this.orderInclude(),
+          });
+
+          await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVATION_SHORTAGE', {
+            reference: order.reference,
+            shortages,
+          });
+
+          return { order: updatedOrder, reservations: [], shortages };
+        }
+
+        const reservations: StockReservation[] = [];
+
+        for (const line of stockedLines) {
+          const reservationContext = balanceByLineId.get(line.id);
+
+          if (!reservationContext || reservationContext.requiredQty.lte(0)) {
+            continue;
+          }
+
+          const { balance, requiredQty } = reservationContext;
+          const updateResult = await tx.stockBalance.updateMany({
+            where: { id: balance.id, version: balance.version },
+            data: {
+              reservedQty: balance.reservedQty.plus(requiredQty),
+              version: { increment: 1 },
+            },
+          });
+
+          if (updateResult.count !== 1) {
+            throw new BadRequestException('Stock balance changed while reserving order. Please retry.');
+          }
+
+          const reservation = await tx.stockReservation.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: order.warehouseId,
+              quantity: requiredQty,
+              sourceType: 'sales_order',
+              sourceId: order.id,
+              sourceLineId: line.id,
+              createdByUserId: context.userId,
+            },
+          });
+
+          await tx.salesOrderLine.update({
+            where: { id: line.id },
+            data: { reservedQty: line.reservedQty.plus(requiredQty) },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: line.productId,
+              warehouseId: order.warehouseId,
+              movementType: StockMovementType.RESERVATION,
+              quantityDelta: requiredQty,
+              sourceType: 'sales_order',
+              sourceId: order.id,
+              reason: `Sales order ${order.reference} reserved.`,
+              postedByUserId: context.userId,
+            },
+          });
+
+          reservations.push(reservation);
+        }
+
+        const updatedOrder = await tx.salesOrder.update({
+          where: { id: order.id },
+          data: {
+            reservationStatus: SalesOrderReservationStatus.RESERVED,
+            version: { increment: 1 },
+          },
+          include: this.orderInclude(),
+        });
+
+        await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_RESERVED', {
+          reference: order.reference,
+          reservationCount: reservations.length,
+        });
+
+        return { order: updatedOrder, reservations, shortages: [] };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  approveOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.APPROVED, dto);
+  }
+
+  rejectOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.REJECTED, dto);
+  }
+
+  returnOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.RETURNED, dto);
+  }
+
+  private async decideOrder(
+    context: TenantContext,
+    orderId: string,
+    decision: SalesOrderApprovalDecision,
+    dto: DecideSalesOrderDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+        include: { lines: true },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sales order not found for this tenant.');
+      }
+
+      if (
+        order.status !== SalesOrderStatus.AWAITING_APPROVAL ||
+        order.approvalStatus !== SalesOrderApprovalStatus.PENDING
+      ) {
+        throw new BadRequestException('Only pending sales orders can receive approval decisions.');
+      }
+
+      const nextState = this.nextApprovalState(decision);
+
+      await tx.salesOrderApprovalEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          salesOrderId: order.id,
+          decision,
+          decidedByUserId: context.userId,
+          decisionNote: dto.decisionNote,
+        },
+      });
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          status: nextState.status,
+          approvalStatus: nextState.approvalStatus,
+          version: { increment: 1 },
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+          approvalEvents: {
+            include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: `SALES_ORDER_${decision}`,
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: {
+            reference: order.reference,
+            decision,
+            decisionNote: dto.decisionNote,
+          },
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  private nextApprovalState(decision: SalesOrderApprovalDecision) {
+    if (decision === SalesOrderApprovalDecision.APPROVED) {
+      return {
+        status: SalesOrderStatus.APPROVED,
+        approvalStatus: SalesOrderApprovalStatus.APPROVED,
+      };
+    }
+
+    if (decision === SalesOrderApprovalDecision.REJECTED) {
+      return {
+        status: SalesOrderStatus.REJECTED,
+        approvalStatus: SalesOrderApprovalStatus.REJECTED,
+      };
+    }
+
+    return {
+      status: SalesOrderStatus.DRAFT,
+      approvalStatus: SalesOrderApprovalStatus.RETURNED,
+    };
+  }
+
+  private async buildLineDrafts(
+    context: TenantContext,
+    lines: SalesOrderLineInput[],
+    tx: Prisma.TransactionClient,
+  ) {
+    const drafts = [];
+
+    for (const line of lines) {
+      const product = await tx.product.findFirst({
+        where: { id: line.productId, tenantId: context.tenantId, isActive: true },
+        include: { baseUnit: true },
+      });
+
+      if (!product) {
+        throw new NotFoundException('Product not found for this tenant.');
+      }
+
+      const unitId = line.unitId ?? product.baseUnitId;
+      const unit = await tx.unitOfMeasure.findFirst({
+        where: { id: unitId, tenantId: context.tenantId, isActive: true },
+      });
+
+      if (!unit) {
+        throw new NotFoundException('Unit of measure not found for this tenant.');
+      }
+
+      if (line.taxCodeId) {
+        await this.assertTaxCode(context, line.taxCodeId, tx);
+      }
+
+      const orderedQty = new Prisma.Decimal(line.orderedQty);
+      const baseQty = await this.toBaseQuantity(context, product.id, product.baseUnitId, unitId, orderedQty, tx);
+      const discountMinor = line.discountMinor ?? 0;
+      const lineSubtotalMinor = Math.round(line.unitPriceMinor * Number(orderedQty)) - discountMinor;
+
+      if (lineSubtotalMinor < 0) {
+        throw new BadRequestException('Sales order line discount cannot exceed line subtotal.');
+      }
+
+      drafts.push({
+        tenantId: context.tenantId,
+        productId: product.id,
+        descriptionSnapshot: product.name,
+        orderedQty,
+        unitId,
+        baseQty,
+        unitPriceMinor: line.unitPriceMinor,
+        discountMinor,
+        taxCodeId: line.taxCodeId,
+        lineSubtotalMinor,
+        taxTotalMinor: 0,
+        lineTotalMinor: lineSubtotalMinor,
+      });
+    }
+
+    return drafts;
+  }
+
+  private calculateTotals(
+    lines: Array<{ lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number }>,
+  ) {
+    return lines.reduce(
+      (totals, line) => ({
+        subtotalMinor: totals.subtotalMinor + line.lineSubtotalMinor,
+        taxTotalMinor: totals.taxTotalMinor + line.taxTotalMinor,
+        grandTotalMinor: totals.grandTotalMinor + line.lineTotalMinor,
+      }),
+      { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
+    );
+  }
+
+  private orderInclude() {
+    return {
+      customer: true,
+      branch: true,
+      warehouse: true,
+      lines: { include: { product: true, unit: true, taxCode: true } },
+      approvalEvents: {
+        include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+        orderBy: { createdAt: 'desc' as const },
+      },
+    };
+  }
+
+  private availableQuantity(balance: {
+    onHandQty: Prisma.Decimal;
+    reservedQty: Prisma.Decimal;
+    quarantinedQty: Prisma.Decimal;
+  }) {
+    return balance.onHandQty.minus(balance.reservedQty).minus(balance.quarantinedQty);
+  }
+
+  private async recordOrderAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'SalesOrder',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private async toBaseQuantity(
+    context: TenantContext,
+    productId: string,
+    baseUnitId: string,
+    unitId: string,
+    quantity: Prisma.Decimal,
+    tx: Prisma.TransactionClient,
+  ) {
+    if (unitId === baseUnitId) {
+      return quantity;
+    }
+
+    const conversion = await tx.productUnitConversion.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        productId,
+        fromUnitId: unitId,
+        toUnitId: baseUnitId,
+      },
+    });
+
+    if (!conversion) {
+      throw new BadRequestException('No product unit conversion exists to the base unit.');
+    }
+
+    return quantity.mul(conversion.factor);
+  }
+
+  private async assertCustomer(
+    context: TenantContext,
+    customerId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const customer = await tx.partner.findFirst({
+      where: {
+        id: customerId,
+        tenantId: context.tenantId,
+        isActive: true,
+        partnerType: { in: [PartnerType.CUSTOMER, PartnerType.BOTH] },
+      },
+    });
+
+    if (!customer) {
+      throw new NotFoundException('Customer not found for this tenant.');
+    }
+  }
+
+  private async assertBranch(context: TenantContext, branchId: string, tx: Prisma.TransactionClient) {
+    const branch = await tx.branch.findFirst({
+      where: { id: branchId, tenantId: context.tenantId, isActive: true },
+    });
+
+    if (!branch) {
+      throw new NotFoundException('Branch not found for this tenant.');
+    }
+  }
+
+  private async assertWarehouse(
+    context: TenantContext,
+    warehouseId: string,
+    tx: Prisma.TransactionClient,
+    branchId?: string,
+  ) {
+    const warehouse = await tx.warehouse.findFirst({
+      where: { id: warehouseId, tenantId: context.tenantId, isActive: true },
+    });
+
+    if (!warehouse) {
+      throw new NotFoundException('Warehouse not found for this tenant.');
+    }
+
+    if (branchId && warehouse.branchId && warehouse.branchId !== branchId) {
+      throw new BadRequestException('Warehouse does not belong to the selected branch.');
+    }
+  }
+
+  private async assertTaxCode(
+    context: TenantContext,
+    taxCodeId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const taxCode = await tx.taxCode.findFirst({
+      where: { id: taxCodeId, tenantId: context.tenantId, isActive: true },
+    });
+
+    if (!taxCode) {
+      throw new NotFoundException('Tax code not found for this tenant.');
+    }
+  }
+
+  private assertDateOrder(orderDate: Date, dueDate?: Date) {
+    if (dueDate && dueDate < orderDate) {
+      throw new BadRequestException('dueDate cannot be before orderDate.');
+    }
+  }
+}
