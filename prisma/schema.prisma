@@ -25,6 +25,22 @@ enum IdempotencyStatus {
   FAILED
 }
 
+enum ProductType {
+  STOCKED
+  SERVICE
+  NON_STOCK
+}
+
+enum CostingMethod {
+  MOVING_WEIGHTED_AVERAGE
+}
+
+enum PartnerType {
+  CUSTOMER
+  SUPPLIER
+  BOTH
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -38,6 +54,10 @@ model Tenant {
   warehouses      Warehouse[]
   memberships     Membership[]
   roles           Role[]
+  productCategories ProductCategory[]
+  unitsOfMeasure  UnitOfMeasure[]
+  products        Product[]
+  partners        Partner[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -198,6 +218,106 @@ model Session {
 
   @@index([tenantId, userId])
   @@index([expiresAt])
+}
+
+model ProductCategory {
+  id        String    @id @default(uuid())
+  tenantId  String
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name      String
+  code      String?
+  isActive  Boolean   @default(true)
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+model UnitOfMeasure {
+  id            String    @id @default(uuid())
+  tenantId      String
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code          String
+  name          String
+  baseDimension String    @default("count")
+  isActive      Boolean   @default(true)
+  products      Product[]
+  conversionsFrom ProductUnitConversion[] @relation("ConversionFromUnit")
+  conversionsTo   ProductUnitConversion[] @relation("ConversionToUnit")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+model Product {
+  id                String        @id @default(uuid())
+  tenantId          String
+  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sku               String
+  name              String
+  categoryId        String?
+  category          ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  baseUnitId        String
+  baseUnit          UnitOfMeasure @relation(fields: [baseUnitId], references: [id], onDelete: Restrict)
+  productType       ProductType   @default(STOCKED)
+  sellingPriceMinor Int?
+  currencyCode      String        @default("NGN")
+  reorderLevel      Decimal       @default(0) @db.Decimal(18, 6)
+  costingMethod     CostingMethod @default(MOVING_WEIGHTED_AVERAGE)
+  isActive          Boolean       @default(true)
+  conversions       ProductUnitConversion[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, isActive])
+  @@index([tenantId, categoryId])
+}
+
+model ProductUnitConversion {
+  id         String        @id @default(uuid())
+  tenantId   String
+  productId  String
+  product    Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  fromUnitId String
+  fromUnit   UnitOfMeasure @relation("ConversionFromUnit", fields: [fromUnitId], references: [id], onDelete: Restrict)
+  toUnitId   String
+  toUnit     UnitOfMeasure @relation("ConversionToUnit", fields: [toUnitId], references: [id], onDelete: Restrict)
+  factor     Decimal       @db.Decimal(18, 6)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@unique([productId, fromUnitId, toUnitId])
+  @@index([tenantId, productId])
+}
+
+model Partner {
+  id             String      @id @default(uuid())
+  tenantId       String
+  tenant         Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  partnerType    PartnerType
+  name           String
+  code           String?
+  email          String?
+  phone          String?
+  taxIdentifier  String?
+  addressLine1   String?
+  city           String?
+  state          String?
+  countryCode    String      @default("NG")
+  currencyCode   String      @default("NGN")
+  paymentTermsDays Int       @default(0)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, partnerType, isActive])
+  @@index([tenantId, name])
 }
 
 model IdempotencyKey {

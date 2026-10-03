@@ -12,6 +12,7 @@ This is the first backend foundation. It includes:
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
+- Master data foundation for units, product categories, products, customers and suppliers.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -46,6 +47,16 @@ npm run start:dev
 - `POST /api/identity/members` invites a tenant member.
 - `PATCH /api/identity/members/:membershipId/activate` activates a member.
 - `POST /api/identity/members/:membershipId/roles` assigns a role.
+- `GET /api/master-data/units` lists units of measure.
+- `POST /api/master-data/units` creates a unit of measure.
+- `GET /api/master-data/product-categories` lists product categories.
+- `POST /api/master-data/product-categories` creates a product category.
+- `GET /api/master-data/products` lists products.
+- `POST /api/master-data/products` creates a product.
+- `GET /api/master-data/customers` lists customers.
+- `POST /api/master-data/customers` creates a customer.
+- `GET /api/master-data/suppliers` lists suppliers.
+- `POST /api/master-data/suppliers` creates a supplier.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

@@ -28,6 +28,14 @@ export const ORDRA_PERMISSIONS = [
     description: 'Manage stock movements, adjustments, holds and transfers.'
   },
   {
+    key: 'master_data.read',
+    description: 'View products, units, categories, customers and suppliers.'
+  },
+  {
+    key: 'master_data.manage',
+    description: 'Create and manage products, units, categories, customers and suppliers.'
+  },
+  {
     key: 'sales.orders.manage',
     description: 'Create and manage sales orders.'
   },
