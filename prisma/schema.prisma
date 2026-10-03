@@ -152,6 +152,11 @@ enum PurchaseOrderApprovalDecision {
   RETURNED
 }
 
+enum PurchaseReceiptStatus {
+  POSTED
+  CANCELLED
+}
+
 enum DispatchStatus {
   POSTED
   CANCELLED
@@ -259,6 +264,8 @@ model Tenant {
   purchaseOrders  PurchaseOrder[]
   purchaseOrderLines PurchaseOrderLine[]
   purchaseOrderApprovalEvents PurchaseOrderApprovalEvent[]
+  purchaseReceipts PurchaseReceipt[]
+  purchaseReceiptLines PurchaseReceiptLine[]
   dispatches      Dispatch[]
   dispatchLines   DispatchLine[]
   invoices        Invoice[]
@@ -314,6 +321,7 @@ model Warehouse {
   stockCounts StockCount[]
   salesOrders SalesOrder[]
   purchaseOrders PurchaseOrder[]
+  purchaseReceipts PurchaseReceipt[]
   dispatches Dispatch[]
 
   @@unique([tenantId, code])
@@ -339,6 +347,7 @@ model User {
   createdPurchaseOrders PurchaseOrder[] @relation("CreatedPurchaseOrders")
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
   purchaseOrderApprovalEvents PurchaseOrderApprovalEvent[]
+  postedPurchaseReceipts PurchaseReceipt[] @relation("PostedPurchaseReceipts")
   postedDispatches Dispatch[] @relation("PostedDispatches")
   approvedReturns Return[] @relation("ApprovedReturns")
 }
@@ -513,6 +522,7 @@ model Product {
   stockCountLines StockCountLine[]
   salesOrderLines SalesOrderLine[]
   purchaseOrderLines PurchaseOrderLine[]
+  purchaseReceiptLines PurchaseReceiptLine[]
   dispatchLines DispatchLine[]
   invoiceLines InvoiceLine[]
   creditNoteLines CreditNoteLine[]
@@ -917,6 +927,7 @@ model PurchaseOrder {
   createdByUser  User?                       @relation("CreatedPurchaseOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
   lines          PurchaseOrderLine[]
   approvalEvents PurchaseOrderApprovalEvent[]
+  receipts       PurchaseReceipt[]
   version        Int                         @default(1)
   createdAt      DateTime                    @default(now())
   updatedAt      DateTime                    @updatedAt
@@ -949,10 +960,54 @@ model PurchaseOrderLine {
   lineTotalMinor      Int
   receivedQty         Decimal       @default(0) @db.Decimal(18, 6)
   cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  receiptLines        PurchaseReceiptLine[]
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
   @@index([tenantId, purchaseOrderId])
+  @@index([tenantId, productId])
+}
+
+model PurchaseReceipt {
+  id              String                @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference       String
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder         @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  warehouseId     String
+  warehouse       Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status          PurchaseReceiptStatus @default(POSTED)
+  receivedAt      DateTime              @default(now())
+  postedByUserId  String?
+  postedByUser    User?                 @relation("PostedPurchaseReceipts", fields: [postedByUserId], references: [id], onDelete: SetNull)
+  lines           PurchaseReceiptLine[]
+  note            String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, purchaseOrderId])
+  @@index([tenantId, warehouseId, receivedAt])
+  @@index([tenantId, status, receivedAt])
+}
+
+model PurchaseReceiptLine {
+  id                  String            @id @default(uuid())
+  tenantId            String
+  tenant              Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseReceiptId   String
+  purchaseReceipt     PurchaseReceipt   @relation(fields: [purchaseReceiptId], references: [id], onDelete: Cascade)
+  purchaseOrderLineId String
+  purchaseOrderLine   PurchaseOrderLine @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Restrict)
+  productId           String
+  product             Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity            Decimal           @db.Decimal(18, 6)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([tenantId, purchaseReceiptId])
+  @@index([tenantId, purchaseOrderLineId])
   @@index([tenantId, productId])
 }
 

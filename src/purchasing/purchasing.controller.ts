@@ -5,6 +5,7 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
+import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 import { PurchasingService } from './purchasing.service';
 
@@ -81,5 +82,15 @@ export class PurchasingController {
     @Body() dto: DecidePurchaseOrderDto,
   ) {
     return this.purchasing.returnOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/receive')
+  @RequirePermission('inventory.manage')
+  receiveOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: ReceivePurchaseOrderDto,
+  ) {
+    return this.purchasing.receiveOrder(tenantContextFromRequest(request), orderId, dto);
   }
 }

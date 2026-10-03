@@ -5,6 +5,7 @@ import {
   PurchaseOrderApprovalDecision,
   PurchaseOrderApprovalStatus,
   PurchaseOrderStatus,
+  StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -13,9 +14,11 @@ import {
   CreatePurchaseOrderLineDto,
 } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
+import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 
 type PurchaseOrderLineInput = CreatePurchaseOrderLineDto;
+const DECIMAL_ZERO = new Prisma.Decimal(0);
 
 @Injectable()
 export class PurchasingService {
@@ -243,6 +246,185 @@ export class PurchasingService {
     return this.decideOrder(context, orderId, PurchaseOrderApprovalDecision.RETURNED, dto);
   }
 
+  async receiveOrder(context: TenantContext, orderId: string, dto: ReceivePurchaseOrderDto) {
+    const receivedAt = dto.receivedAt ? new Date(dto.receivedAt) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const order = await tx.purchaseOrder.findFirst({
+          where: { id: orderId, tenantId: context.tenantId },
+          include: { lines: { include: { product: true } } },
+        });
+
+        if (!order) {
+          throw new NotFoundException('Purchase order not found for this tenant.');
+        }
+
+        if (
+          order.status !== PurchaseOrderStatus.APPROVED &&
+          order.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED
+        ) {
+          throw new BadRequestException('Only approved purchase orders can receive goods.');
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReceipt = await tx.purchaseReceipt.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReceipt) {
+          throw new BadRequestException('Purchase receipt reference already exists for this tenant.');
+        }
+
+        const receipt = await tx.purchaseReceipt.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            purchaseOrderId: order.id,
+            warehouseId: order.warehouseId,
+            receivedAt,
+            postedByUserId: context.userId,
+            note: dto.note,
+          },
+        });
+
+        const linesById = new Map(order.lines.map((line) => [line.id, line]));
+        const seenLineIds = new Set<string>();
+
+        for (const line of dto.lines) {
+          if (seenLineIds.has(line.purchaseOrderLineId)) {
+            throw new BadRequestException('Receipt cannot repeat the same purchase order line.');
+          }
+          seenLineIds.add(line.purchaseOrderLineId);
+
+          const orderLine = linesById.get(line.purchaseOrderLineId);
+          if (!orderLine) {
+            throw new BadRequestException('Receipt line must belong to the selected purchase order.');
+          }
+
+          const receivedQty = new Prisma.Decimal(line.receivedQty);
+          if (receivedQty.lte(0)) {
+            throw new BadRequestException('Received quantity must be greater than zero.');
+          }
+
+          const remainingQty = orderLine.baseQty.minus(orderLine.receivedQty).minus(orderLine.cancelledQty);
+          if (receivedQty.gt(remainingQty)) {
+            throw new BadRequestException(
+              `Received quantity exceeds remaining ordered quantity for ${orderLine.product.sku}.`,
+            );
+          }
+
+          const existingBalance = await tx.stockBalance.findUnique({
+            where: {
+              tenantId_productId_warehouseId: {
+                tenantId: context.tenantId,
+                productId: orderLine.productId,
+                warehouseId: order.warehouseId,
+              },
+            },
+          });
+
+          const nextOnHandQty = (existingBalance?.onHandQty ?? DECIMAL_ZERO).plus(receivedQty);
+
+          if (existingBalance) {
+            const updateResult = await tx.stockBalance.updateMany({
+              where: { id: existingBalance.id, version: existingBalance.version },
+              data: {
+                onHandQty: nextOnHandQty,
+                version: { increment: 1 },
+              },
+            });
+
+            if (updateResult.count !== 1) {
+              throw new BadRequestException(
+                'Stock balance changed while receiving purchase order. Please retry.',
+              );
+            }
+          } else {
+            await tx.stockBalance.create({
+              data: {
+                tenantId: context.tenantId,
+                productId: orderLine.productId,
+                warehouseId: order.warehouseId,
+                onHandQty: nextOnHandQty,
+              },
+            });
+          }
+
+          await tx.purchaseOrderLine.update({
+            where: { id: orderLine.id },
+            data: { receivedQty: orderLine.receivedQty.plus(receivedQty) },
+          });
+
+          await tx.purchaseReceiptLine.create({
+            data: {
+              tenantId: context.tenantId,
+              purchaseReceiptId: receipt.id,
+              purchaseOrderLineId: orderLine.id,
+              productId: orderLine.productId,
+              quantity: receivedQty,
+            },
+          });
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId: context.tenantId,
+              productId: orderLine.productId,
+              warehouseId: order.warehouseId,
+              movementType: StockMovementType.RECEIPT,
+              quantityDelta: receivedQty,
+              sourceType: 'purchase_receipt',
+              sourceId: receipt.id,
+              reason: dto.note ?? `Purchase order ${order.reference} received.`,
+              postedByUserId: context.userId,
+            },
+          });
+        }
+
+        const refreshedLines = await tx.purchaseOrderLine.findMany({
+          where: { tenantId: context.tenantId, purchaseOrderId: order.id },
+        });
+        const allLinesReceived = refreshedLines.every((line) =>
+          line.receivedQty.plus(line.cancelledQty).gte(line.baseQty),
+        );
+
+        const updatedOrder = await tx.purchaseOrder.update({
+          where: { id: order.id },
+          data: {
+            status: allLinesReceived
+              ? PurchaseOrderStatus.RECEIVED
+              : PurchaseOrderStatus.PARTIALLY_RECEIVED,
+            version: { increment: 1 },
+          },
+          include: this.orderInclude(),
+        });
+
+        const postedReceipt = await tx.purchaseReceipt.findUniqueOrThrow({
+          where: { id: receipt.id },
+          include: {
+            warehouse: true,
+            lines: { include: { product: true, purchaseOrderLine: true } },
+          },
+        });
+
+        await this.recordOrderAudit(tx, context, order.id, 'PURCHASE_ORDER_RECEIVED', {
+          reference: order.reference,
+          receiptId: receipt.id,
+          receiptReference: receipt.reference,
+          fullyReceived: allLinesReceived,
+        });
+
+        return { order: updatedOrder, receipt: postedReceipt };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
   private async decideOrder(
     context: TenantContext,
     orderId: string,
@@ -398,6 +580,10 @@ export class PurchasingService {
       warehouse: true,
       createdByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true, unit: true, taxCode: true } },
+      receipts: {
+        include: { lines: { include: { product: true } } },
+        orderBy: { receivedAt: 'desc' as const },
+      },
       approvalEvents: {
         include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
         orderBy: { createdAt: 'desc' as const },

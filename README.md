@@ -31,6 +31,7 @@ This is the first backend foundation. It includes:
 - Sales reporting read models for control summary, receivables aging and fulfilment exceptions.
 - Purchase order foundation for supplier orders, draft updates, submission and cancellation.
 - Purchase order approval decisions with append-only approval event history.
+- Purchase goods receipt posting with stock balance updates and movement history.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -137,6 +138,7 @@ npm run start:dev
 - `POST /api/purchasing/orders/:orderId/approve` approves a pending purchase order.
 - `POST /api/purchasing/orders/:orderId/reject` rejects a pending purchase order.
 - `POST /api/purchasing/orders/:orderId/return` returns a pending purchase order to draft for correction.
+- `POST /api/purchasing/orders/:orderId/receive` posts a goods receipt for an approved purchase order.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
