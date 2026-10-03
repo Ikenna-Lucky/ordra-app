@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   PartnerType,
   Prisma,
+  ReturnStatus,
+  ReturnType,
   SalesOrderApprovalDecision,
   SalesOrderApprovalStatus,
   SalesOrderReservationStatus,
@@ -13,6 +15,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
@@ -108,6 +111,147 @@ export class SalesService {
     }
 
     return invoice;
+  }
+
+  listReturns(context: TenantContext) {
+    return this.prisma.return.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.returnInclude(),
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getReturn(context: TenantContext, returnId: string) {
+    const returnRecord = await this.prisma.return.findFirst({
+      where: { id: returnId, tenantId: context.tenantId },
+      include: this.returnInclude(),
+    });
+
+    if (!returnRecord) {
+      throw new NotFoundException('Return request not found for this tenant.');
+    }
+
+    return returnRecord;
+  }
+
+  async createCustomerReturn(context: TenantContext, dto: CreateCustomerReturnDto) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const dispatch = await tx.dispatch.findFirst({
+          where: { id: dto.dispatchId, tenantId: context.tenantId },
+          include: {
+            salesOrder: true,
+            lines: {
+              include: {
+                product: true,
+                salesOrderLine: true,
+              },
+            },
+          },
+        });
+
+        if (!dispatch) {
+          throw new NotFoundException('Dispatch not found for this tenant.');
+        }
+
+        if (dispatch.status !== 'POSTED') {
+          throw new BadRequestException('Only posted dispatches can receive customer returns.');
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const existingReturn = await tx.return.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (existingReturn) {
+          throw new BadRequestException('Return reference already exists for this tenant.');
+        }
+
+        const dispatchLinesById = new Map(dispatch.lines.map((line) => [line.id, line]));
+        const seenLineIds = new Set<string>();
+        const lineDrafts = [];
+
+        for (const line of dto.lines) {
+          if (seenLineIds.has(line.dispatchLineId)) {
+            throw new BadRequestException('Return request cannot repeat the same dispatch line.');
+          }
+          seenLineIds.add(line.dispatchLineId);
+
+          const dispatchLine = dispatchLinesById.get(line.dispatchLineId);
+          if (!dispatchLine) {
+            throw new BadRequestException('Return line must belong to the selected dispatch.');
+          }
+
+          const requestedQty = new Prisma.Decimal(line.requestedQty);
+          if (requestedQty.lte(0)) {
+            throw new BadRequestException('Return quantity must be greater than zero.');
+          }
+
+          const previousRequested = await tx.returnLine.aggregate({
+            where: {
+              tenantId: context.tenantId,
+              sourceLineType: 'dispatch_line',
+              sourceLineId: dispatchLine.id,
+              returnRecord: { status: { not: ReturnStatus.CANCELLED } },
+            },
+            _sum: { requestedQty: true },
+          });
+
+          const alreadyRequested = previousRequested._sum.requestedQty ?? new Prisma.Decimal(0);
+          const eligibleQty = dispatchLine.quantity.minus(alreadyRequested);
+
+          if (requestedQty.gt(eligibleQty)) {
+            throw new BadRequestException(
+              `Return quantity exceeds remaining dispatched quantity for ${dispatchLine.product.sku}.`,
+            );
+          }
+
+          lineDrafts.push({
+            tenantId: context.tenantId,
+            productId: dispatchLine.productId,
+            sourceLineType: 'dispatch_line',
+            sourceLineId: dispatchLine.id,
+            requestedQty,
+          });
+        }
+
+        const returnRecord = await tx.return.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            returnType: ReturnType.CUSTOMER_RETURN,
+            partnerId: dispatch.salesOrder.customerId,
+            sourceType: 'dispatch',
+            sourceId: dispatch.id,
+            reason: dto.reason,
+            lines: { create: lineDrafts },
+          },
+          include: this.returnInclude(),
+        });
+
+        await this.recordReturnAudit(
+          tx,
+          context,
+          returnRecord.id,
+          'CUSTOMER_RETURN_REQUESTED',
+          {
+            reference: returnRecord.reference,
+            dispatchId: dispatch.id,
+            dispatchReference: dispatch.reference,
+            salesOrderId: dispatch.salesOrderId,
+            lineCount: lineDrafts.length,
+          },
+        );
+
+        return returnRecord;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async createOrder(context: TenantContext, dto: CreateSalesOrderDto) {
@@ -1028,6 +1172,14 @@ export class SalesService {
     };
   }
 
+  private returnInclude() {
+    return {
+      partner: true,
+      approvedByUser: { select: { id: true, email: true, displayName: true } },
+      lines: { include: { product: true } },
+    };
+  }
+
   private availableQuantity(balance: {
     onHandQty: Prisma.Decimal;
     reservedQty: Prisma.Decimal;
@@ -1068,6 +1220,25 @@ export class SalesService {
         userId: context.userId,
         action,
         entityType: 'Invoice',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private async recordReturnAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'Return',
         entityId,
         metadata,
       },

@@ -24,6 +24,7 @@ This is the first backend foundation. It includes:
 - Sales order stock reservation for approved orders with shortage detection.
 - Sales dispatch posting for reserved orders with dispatch documents and stock movement history.
 - Draft invoice generation from posted dispatches with duplicate-dispatch protection.
+- Customer return request foundation against posted dispatch lines with duplicate-quantity protection.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -108,6 +109,9 @@ npm run start:dev
 - `GET /api/sales/invoices` lists draft and posted sales invoices.
 - `GET /api/sales/invoices/:invoiceId` returns a sales invoice detail.
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
+- `GET /api/sales/returns` lists sales return requests.
+- `GET /api/sales/returns/:returnId` returns a sales return request detail.
+- `POST /api/sales/returns/customer` creates a customer return request against posted dispatch lines.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

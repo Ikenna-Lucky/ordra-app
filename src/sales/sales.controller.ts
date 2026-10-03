@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
+import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
@@ -105,6 +106,24 @@ export class SalesController {
   @RequirePermission('sales.orders.read')
   listInvoices(@Req() request: Request) {
     return this.sales.listInvoices(tenantContextFromRequest(request));
+  }
+
+  @Get('returns')
+  @RequirePermission('sales.orders.read')
+  listReturns(@Req() request: Request) {
+    return this.sales.listReturns(tenantContextFromRequest(request));
+  }
+
+  @Get('returns/:returnId')
+  @RequirePermission('sales.orders.read')
+  getReturn(@Req() request: Request, @Param('returnId') returnId: string) {
+    return this.sales.getReturn(tenantContextFromRequest(request), returnId);
+  }
+
+  @Post('returns/customer')
+  @RequirePermission('sales.orders.manage')
+  createCustomerReturn(@Req() request: Request, @Body() dto: CreateCustomerReturnDto) {
+    return this.sales.createCustomerReturn(tenantContextFromRequest(request), dto);
   }
 
   @Get('invoices/:invoiceId')

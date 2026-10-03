@@ -161,6 +161,22 @@ enum ExternalValidationStatus {
   REJECTED
 }
 
+enum ReturnType {
+  CUSTOMER_RETURN
+  SUPPLIER_RETURN
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  RECEIVED
+  INSPECTED
+  CREDITED
+  REFUNDED
+  CLOSED
+  CANCELLED
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -198,6 +214,8 @@ model Tenant {
   dispatchLines   DispatchLine[]
   invoices        Invoice[]
   invoiceLines    InvoiceLine[]
+  returns         Return[]
+  returnLines     ReturnLine[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -265,6 +283,7 @@ model User {
   createdSalesOrders SalesOrder[] @relation("CreatedSalesOrders")
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
   postedDispatches Dispatch[] @relation("PostedDispatches")
+  approvedReturns Return[] @relation("ApprovedReturns")
 }
 
 model Membership {
@@ -437,6 +456,7 @@ model Product {
   salesOrderLines SalesOrderLine[]
   dispatchLines DispatchLine[]
   invoiceLines InvoiceLine[]
+  returnLines ReturnLine[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -482,6 +502,7 @@ model Partner {
   isActive       Boolean     @default(true)
   salesOrders    SalesOrder[]
   invoices       Invoice[]
+  returns        Return[]
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -910,6 +931,53 @@ model InvoiceLine {
   @@index([tenantId, salesOrderLineId])
   @@index([tenantId, dispatchLineId])
   @@index([tenantId, productId])
+}
+
+model Return {
+  id               String       @id @default(uuid())
+  tenantId         String
+  tenant           Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference        String
+  returnType       ReturnType
+  partnerId        String
+  partner          Partner      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  sourceType       String
+  sourceId         String
+  status           ReturnStatus @default(REQUESTED)
+  reason           String?
+  approvedByUserId String?
+  approvedByUser   User?        @relation("ApprovedReturns", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  lines            ReturnLine[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, returnType, status, createdAt])
+  @@index([tenantId, sourceType, sourceId])
+  @@index([tenantId, partnerId])
+}
+
+model ReturnLine {
+  id             String   @id @default(uuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  returnId       String
+  returnRecord   Return   @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  sourceLineType String
+  sourceLineId   String
+  requestedQty   Decimal  @db.Decimal(18, 6)
+  receivedQty    Decimal  @default(0) @db.Decimal(18, 6)
+  restockedQty   Decimal  @default(0) @db.Decimal(18, 6)
+  writtenOffQty  Decimal  @default(0) @db.Decimal(18, 6)
+  creditedQty    Decimal  @default(0) @db.Decimal(18, 6)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([tenantId, returnId])
+  @@index([tenantId, productId])
+  @@index([tenantId, sourceLineType, sourceLineId])
 }
 
 model SalesOrderApprovalEvent {
