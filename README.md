@@ -20,6 +20,7 @@ This is the first backend foundation. It includes:
 - Quarantine/hold workflow for stock inspection or issue resolution.
 - Stock count workflow for snapshotting warehouse quantities, recording physical counts and posting variances.
 - Sales order foundation for draft orders, line totals, submission and cancellation.
+- Sales order approval decisions with append-only approval event history.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -96,6 +97,9 @@ npm run start:dev
 - `PATCH /api/sales/orders/:orderId` updates a draft sales order.
 - `POST /api/sales/orders/:orderId/submit` submits a draft order for approval.
 - `POST /api/sales/orders/:orderId/cancel` cancels a draft or awaiting-approval order.
+- `POST /api/sales/orders/:orderId/approve` approves a pending sales order.
+- `POST /api/sales/orders/:orderId/reject` rejects a pending sales order.
+- `POST /api/sales/orders/:orderId/return` returns a pending sales order to draft for correction.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

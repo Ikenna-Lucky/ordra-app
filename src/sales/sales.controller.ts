@@ -4,6 +4,7 @@ import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
+import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -50,5 +51,35 @@ export class SalesController {
   @RequirePermission('sales.orders.manage')
   cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.sales.cancelOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/approve')
+  @RequirePermission('sales.orders.approve')
+  approveOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecideSalesOrderDto,
+  ) {
+    return this.sales.approveOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/reject')
+  @RequirePermission('sales.orders.approve')
+  rejectOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecideSalesOrderDto,
+  ) {
+    return this.sales.rejectOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/return')
+  @RequirePermission('sales.orders.approve')
+  returnOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecideSalesOrderDto,
+  ) {
+    return this.sales.returnOrder(tenantContextFromRequest(request), orderId, dto);
   }
 }

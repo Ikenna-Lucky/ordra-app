@@ -1,8 +1,15 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PartnerType, Prisma, SalesOrderStatus } from '@prisma/client';
+import {
+  PartnerType,
+  Prisma,
+  SalesOrderApprovalDecision,
+  SalesOrderApprovalStatus,
+  SalesOrderStatus,
+} from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
+import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -33,6 +40,10 @@ export class SalesService {
         warehouse: true,
         createdByUser: { select: { id: true, email: true, displayName: true } },
         lines: { include: { product: true, unit: true, taxCode: true } },
+        approvalEvents: {
+          include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
       },
     });
 
@@ -277,6 +288,112 @@ export class SalesService {
 
       return updatedOrder;
     });
+  }
+
+  approveOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.APPROVED, dto);
+  }
+
+  rejectOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.REJECTED, dto);
+  }
+
+  returnOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
+    return this.decideOrder(context, orderId, SalesOrderApprovalDecision.RETURNED, dto);
+  }
+
+  private async decideOrder(
+    context: TenantContext,
+    orderId: string,
+    decision: SalesOrderApprovalDecision,
+    dto: DecideSalesOrderDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.salesOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+        include: { lines: true },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Sales order not found for this tenant.');
+      }
+
+      if (
+        order.status !== SalesOrderStatus.AWAITING_APPROVAL ||
+        order.approvalStatus !== SalesOrderApprovalStatus.PENDING
+      ) {
+        throw new BadRequestException('Only pending sales orders can receive approval decisions.');
+      }
+
+      const nextState = this.nextApprovalState(decision);
+
+      await tx.salesOrderApprovalEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          salesOrderId: order.id,
+          decision,
+          decidedByUserId: context.userId,
+          decisionNote: dto.decisionNote,
+        },
+      });
+
+      const updatedOrder = await tx.salesOrder.update({
+        where: { id: order.id },
+        data: {
+          status: nextState.status,
+          approvalStatus: nextState.approvalStatus,
+          version: { increment: 1 },
+        },
+        include: {
+          customer: true,
+          branch: true,
+          warehouse: true,
+          lines: { include: { product: true, unit: true, taxCode: true } },
+          approvalEvents: {
+            include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: `SALES_ORDER_${decision}`,
+          entityType: 'SalesOrder',
+          entityId: order.id,
+          metadata: {
+            reference: order.reference,
+            decision,
+            decisionNote: dto.decisionNote,
+          },
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  private nextApprovalState(decision: SalesOrderApprovalDecision) {
+    if (decision === SalesOrderApprovalDecision.APPROVED) {
+      return {
+        status: SalesOrderStatus.APPROVED,
+        approvalStatus: SalesOrderApprovalStatus.APPROVED,
+      };
+    }
+
+    if (decision === SalesOrderApprovalDecision.REJECTED) {
+      return {
+        status: SalesOrderStatus.REJECTED,
+        approvalStatus: SalesOrderApprovalStatus.REJECTED,
+      };
+    }
+
+    return {
+      status: SalesOrderStatus.DRAFT,
+      approvalStatus: SalesOrderApprovalStatus.RETURNED,
+    };
   }
 
   private async buildLineDrafts(
