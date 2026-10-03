@@ -28,6 +28,7 @@ This is the first backend foundation. It includes:
 - Customer return receiving and inspection with restock/quarantine stock movement history.
 - Draft credit note generation from inspected customer returns with duplicate-return credit protection.
 - Customer payment recording with invoice outstanding-balance settlement.
+- Sales reporting read models for control summary, receivables aging and fulfilment exceptions.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -117,6 +118,9 @@ npm run start:dev
 - `GET /api/sales/payments` lists customer payments.
 - `GET /api/sales/payments/:paymentId` returns a customer payment detail.
 - `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against an invoice.
+- `GET /api/sales/reports/control-summary` returns sales control totals and operational counts.
+- `GET /api/sales/reports/receivables-aging` returns outstanding invoice aging buckets.
+- `GET /api/sales/reports/fulfilment-exceptions` returns approval, reservation, dispatch and credit blockers.
 - `GET /api/sales/returns` lists sales return requests.
 - `GET /api/sales/returns/:returnId` returns a sales return request detail.
 - `POST /api/sales/returns/customer` creates a customer return request against posted dispatch lines.

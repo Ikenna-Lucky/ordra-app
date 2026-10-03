@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -11,6 +11,7 @@ import { GenerateCreditNoteDto } from './dto/generate-credit-note.dto';
 import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
+import { SalesReportQueryDto } from './dto/sales-report-query.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 import { SalesService } from './sales.service';
 
@@ -18,6 +19,24 @@ import { SalesService } from './sales.service';
 @Controller('sales')
 export class SalesController {
   constructor(private readonly sales: SalesService) {}
+
+  @Get('reports/control-summary')
+  @RequirePermission('sales.orders.read')
+  getSalesControlSummary(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getSalesControlSummary(tenantContextFromRequest(request), query);
+  }
+
+  @Get('reports/receivables-aging')
+  @RequirePermission('sales.orders.read')
+  getReceivablesAging(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getReceivablesAging(tenantContextFromRequest(request), query);
+  }
+
+  @Get('reports/fulfilment-exceptions')
+  @RequirePermission('sales.orders.read')
+  getFulfilmentExceptions(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getFulfilmentExceptions(tenantContextFromRequest(request), query);
+  }
 
   @Get('orders')
   @RequirePermission('sales.orders.read')
