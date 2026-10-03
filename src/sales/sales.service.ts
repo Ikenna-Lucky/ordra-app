@@ -16,6 +16,7 @@ import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
 import { DecideSalesOrderDto } from './dto/decide-sales-order.dto';
 import { DispatchSalesOrderDto } from './dto/dispatch-sales-order.dto';
+import { GenerateInvoiceDto } from './dto/generate-invoice.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
@@ -69,6 +70,44 @@ export class SalesService {
     }
 
     return order;
+  }
+
+  listInvoices(context: TenantContext) {
+    return this.prisma.invoice.findMany({
+      where: { tenantId: context.tenantId },
+      include: {
+        customer: true,
+        salesOrder: true,
+        dispatch: true,
+        lines: { include: { product: true, taxCode: true } },
+      },
+      orderBy: { invoiceDate: 'desc' },
+    });
+  }
+
+  async getInvoice(context: TenantContext, invoiceId: string) {
+    const invoice = await this.prisma.invoice.findFirst({
+      where: { id: invoiceId, tenantId: context.tenantId },
+      include: {
+        customer: true,
+        salesOrder: true,
+        dispatch: true,
+        lines: {
+          include: {
+            product: true,
+            taxCode: true,
+            salesOrderLine: true,
+            dispatchLine: true,
+          },
+        },
+      },
+    });
+
+    if (!invoice) {
+      throw new NotFoundException('Invoice not found for this tenant.');
+    }
+
+    return invoice;
   }
 
   async createOrder(context: TenantContext, dto: CreateSalesOrderDto) {
@@ -670,6 +709,118 @@ export class SalesService {
     );
   }
 
+  async generateInvoiceFromDispatch(
+    context: TenantContext,
+    dispatchId: string,
+    dto: GenerateInvoiceDto,
+  ) {
+    const invoiceDate = dto.invoiceDate ? new Date(dto.invoiceDate) : new Date();
+
+    return this.prisma.$transaction(async (tx) => {
+      const dispatch = await tx.dispatch.findFirst({
+        where: { id: dispatchId, tenantId: context.tenantId },
+        include: {
+          salesOrder: { include: { customer: true } },
+          lines: {
+            include: {
+              product: true,
+              salesOrderLine: true,
+            },
+          },
+        },
+      });
+
+      if (!dispatch) {
+        throw new NotFoundException('Dispatch not found for this tenant.');
+      }
+
+      if (dispatch.status !== 'POSTED') {
+        throw new BadRequestException('Only posted dispatches can be invoiced.');
+      }
+
+      if (dispatch.lines.length === 0) {
+        throw new BadRequestException('Dispatch must have at least one line before invoicing.');
+      }
+
+      const existingInvoice = await tx.invoice.findUnique({
+        where: {
+          tenantId_dispatchId: {
+            tenantId: context.tenantId,
+            dispatchId: dispatch.id,
+          },
+        },
+      });
+
+      if (existingInvoice) {
+        throw new BadRequestException('Dispatch already has an invoice.');
+      }
+
+      const dueDate =
+        dto.dueDate ??
+        this.addDays(invoiceDate, dispatch.salesOrder.customer.paymentTermsDays).toISOString();
+      this.assertDateOrder(invoiceDate, new Date(dueDate));
+      const invoiceLineDrafts = dispatch.lines.map((line) => {
+        const ratio = line.quantity.div(line.salesOrderLine.baseQty);
+        const lineSubtotalMinor = Math.round(line.salesOrderLine.lineSubtotalMinor * ratio.toNumber());
+        const taxTotalMinor = Math.round(line.salesOrderLine.taxTotalMinor * ratio.toNumber());
+        const lineTotalMinor = lineSubtotalMinor + taxTotalMinor;
+
+        return {
+          tenantId: context.tenantId,
+          salesOrderLineId: line.salesOrderLineId,
+          dispatchLineId: line.id,
+          productId: line.productId,
+          descriptionSnapshot: line.salesOrderLine.descriptionSnapshot,
+          quantity: line.quantity,
+          unitPriceMinor: line.salesOrderLine.unitPriceMinor,
+          taxCodeId: line.salesOrderLine.taxCodeId,
+          lineSubtotalMinor,
+          taxTotalMinor,
+          lineTotalMinor,
+        };
+      });
+      const totals = this.calculateInvoiceTotals(invoiceLineDrafts);
+
+      if (totals.grandTotalMinor <= 0) {
+        throw new BadRequestException('Invoice total must be greater than zero.');
+      }
+
+      const invoice = await tx.invoice.create({
+        data: {
+          tenantId: context.tenantId,
+          reference: dto.reference.toUpperCase(),
+          customerId: dispatch.salesOrder.customerId,
+          salesOrderId: dispatch.salesOrderId,
+          dispatchId: dispatch.id,
+          invoiceDate,
+          dueDate: new Date(dueDate),
+          currencyCode: dispatch.salesOrder.currencyCode,
+          subtotalMinor: totals.subtotalMinor,
+          taxTotalMinor: totals.taxTotalMinor,
+          grandTotalMinor: totals.grandTotalMinor,
+          outstandingMinor: totals.grandTotalMinor,
+          lines: { create: invoiceLineDrafts },
+        },
+        include: {
+          customer: true,
+          salesOrder: true,
+          dispatch: true,
+          lines: { include: { product: true, taxCode: true } },
+        },
+      });
+
+      await this.recordInvoiceAudit(tx, context, invoice.id, 'INVOICE_GENERATED_FROM_DISPATCH', {
+        invoiceReference: invoice.reference,
+        dispatchId: dispatch.id,
+        dispatchReference: dispatch.reference,
+        salesOrderId: dispatch.salesOrderId,
+        grandTotalMinor: invoice.grandTotalMinor,
+      });
+
+      return invoice;
+    });
+  }
+
   approveOrder(context: TenantContext, orderId: string, dto: DecideSalesOrderDto) {
     return this.decideOrder(context, orderId, SalesOrderApprovalDecision.APPROVED, dto);
   }
@@ -847,6 +998,19 @@ export class SalesService {
     );
   }
 
+  private calculateInvoiceTotals(
+    lines: Array<{ lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number }>,
+  ) {
+    return lines.reduce(
+      (totals, line) => ({
+        subtotalMinor: totals.subtotalMinor + line.lineSubtotalMinor,
+        taxTotalMinor: totals.taxTotalMinor + line.taxTotalMinor,
+        grandTotalMinor: totals.grandTotalMinor + line.lineTotalMinor,
+      }),
+      { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
+    );
+  }
+
   private orderInclude() {
     return {
       customer: true,
@@ -889,6 +1053,31 @@ export class SalesService {
         metadata,
       },
     });
+  }
+
+  private async recordInvoiceAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'Invoice',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private addDays(date: Date, days: number) {
+    const result = new Date(date);
+    result.setDate(result.getDate() + days);
+    return result;
   }
 
   private async toBaseQuantity(
