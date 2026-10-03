@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   PartnerType,
   Prisma,
+  PurchaseOrderApprovalDecision,
   PurchaseOrderApprovalStatus,
   PurchaseOrderStatus,
 } from '@prisma/client';
@@ -11,6 +12,7 @@ import {
   CreatePurchaseOrderDto,
   CreatePurchaseOrderLineDto,
 } from './dto/create-purchase-order.dto';
+import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 
 type PurchaseOrderLineInput = CreatePurchaseOrderLineDto;
@@ -229,6 +231,94 @@ export class PurchasingService {
     });
   }
 
+  approveOrder(context: TenantContext, orderId: string, dto: DecidePurchaseOrderDto) {
+    return this.decideOrder(context, orderId, PurchaseOrderApprovalDecision.APPROVED, dto);
+  }
+
+  rejectOrder(context: TenantContext, orderId: string, dto: DecidePurchaseOrderDto) {
+    return this.decideOrder(context, orderId, PurchaseOrderApprovalDecision.REJECTED, dto);
+  }
+
+  returnOrder(context: TenantContext, orderId: string, dto: DecidePurchaseOrderDto) {
+    return this.decideOrder(context, orderId, PurchaseOrderApprovalDecision.RETURNED, dto);
+  }
+
+  private async decideOrder(
+    context: TenantContext,
+    orderId: string,
+    decision: PurchaseOrderApprovalDecision,
+    dto: DecidePurchaseOrderDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.purchaseOrder.findFirst({
+        where: { id: orderId, tenantId: context.tenantId },
+        include: { lines: true },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Purchase order not found for this tenant.');
+      }
+
+      if (
+        order.status !== PurchaseOrderStatus.AWAITING_APPROVAL ||
+        order.approvalStatus !== PurchaseOrderApprovalStatus.PENDING
+      ) {
+        throw new BadRequestException('Only pending purchase orders can receive approval decisions.');
+      }
+
+      const nextState = this.nextApprovalState(decision);
+
+      await tx.purchaseOrderApprovalEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          purchaseOrderId: order.id,
+          decision,
+          decidedByUserId: context.userId,
+          decisionNote: dto.decisionNote,
+        },
+      });
+
+      const updatedOrder = await tx.purchaseOrder.update({
+        where: { id: order.id },
+        data: {
+          status: nextState.status,
+          approvalStatus: nextState.approvalStatus,
+          version: { increment: 1 },
+        },
+        include: this.orderInclude(),
+      });
+
+      await this.recordOrderAudit(tx, context, order.id, `PURCHASE_ORDER_${decision}`, {
+        reference: order.reference,
+        decision,
+        decisionNote: dto.decisionNote,
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  private nextApprovalState(decision: PurchaseOrderApprovalDecision) {
+    if (decision === PurchaseOrderApprovalDecision.APPROVED) {
+      return {
+        status: PurchaseOrderStatus.APPROVED,
+        approvalStatus: PurchaseOrderApprovalStatus.APPROVED,
+      };
+    }
+
+    if (decision === PurchaseOrderApprovalDecision.REJECTED) {
+      return {
+        status: PurchaseOrderStatus.REJECTED,
+        approvalStatus: PurchaseOrderApprovalStatus.REJECTED,
+      };
+    }
+
+    return {
+      status: PurchaseOrderStatus.DRAFT,
+      approvalStatus: PurchaseOrderApprovalStatus.RETURNED,
+    };
+  }
+
   private async buildLineDrafts(
     context: TenantContext,
     lines: PurchaseOrderLineInput[],
@@ -308,6 +398,10 @@ export class PurchasingService {
       warehouse: true,
       createdByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true, unit: true, taxCode: true } },
+      approvalEvents: {
+        include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
+        orderBy: { createdAt: 'desc' as const },
+      },
     };
   }
 

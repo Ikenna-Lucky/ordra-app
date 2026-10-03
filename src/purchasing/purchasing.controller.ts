@@ -4,6 +4,7 @@ import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
+import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 import { PurchasingService } from './purchasing.service';
 
@@ -50,5 +51,35 @@ export class PurchasingController {
   @RequirePermission('purchasing.orders.manage')
   cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.purchasing.cancelOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/approve')
+  @RequirePermission('purchasing.orders.approve')
+  approveOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.approveOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/reject')
+  @RequirePermission('purchasing.orders.approve')
+  rejectOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.rejectOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/return')
+  @RequirePermission('purchasing.orders.approve')
+  returnOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.returnOrder(tenantContextFromRequest(request), orderId, dto);
   }
 }
