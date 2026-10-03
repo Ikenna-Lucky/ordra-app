@@ -127,6 +127,25 @@ enum SalesOrderApprovalDecision {
   RETURNED
 }
 
+enum PurchaseOrderStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+  CLOSED
+  REJECTED
+}
+
+enum PurchaseOrderApprovalStatus {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+}
+
 enum DispatchStatus {
   POSTED
   CANCELLED
@@ -231,6 +250,8 @@ model Tenant {
   salesOrders     SalesOrder[]
   salesOrderLines SalesOrderLine[]
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
+  purchaseOrders  PurchaseOrder[]
+  purchaseOrderLines PurchaseOrderLine[]
   dispatches      Dispatch[]
   dispatchLines   DispatchLine[]
   invoices        Invoice[]
@@ -259,6 +280,7 @@ model Branch {
   updatedAt DateTime    @updatedAt
   warehouses Warehouse[]
   salesOrders SalesOrder[]
+  purchaseOrders PurchaseOrder[]
   membershipScopes MembershipBranchScope[]
 
   @@unique([tenantId, code])
@@ -284,6 +306,7 @@ model Warehouse {
   destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
   stockCounts StockCount[]
   salesOrders SalesOrder[]
+  purchaseOrders PurchaseOrder[]
   dispatches Dispatch[]
 
   @@unique([tenantId, code])
@@ -306,6 +329,7 @@ model User {
   countedStockCounts StockCount[] @relation("CountedStockCounts")
   postedStockCounts StockCount[] @relation("PostedStockCounts")
   createdSalesOrders SalesOrder[] @relation("CreatedSalesOrders")
+  createdPurchaseOrders PurchaseOrder[] @relation("CreatedPurchaseOrders")
   salesOrderApprovalEvents SalesOrderApprovalEvent[]
   postedDispatches Dispatch[] @relation("PostedDispatches")
   approvedReturns Return[] @relation("ApprovedReturns")
@@ -448,6 +472,7 @@ model UnitOfMeasure {
   conversionsFrom ProductUnitConversion[] @relation("ConversionFromUnit")
   conversionsTo   ProductUnitConversion[] @relation("ConversionToUnit")
   salesOrderLines SalesOrderLine[]
+  purchaseOrderLines PurchaseOrderLine[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -479,6 +504,7 @@ model Product {
   stockTransferLines StockTransferLine[]
   stockCountLines StockCountLine[]
   salesOrderLines SalesOrderLine[]
+  purchaseOrderLines PurchaseOrderLine[]
   dispatchLines DispatchLine[]
   invoiceLines InvoiceLine[]
   creditNoteLines CreditNoteLine[]
@@ -527,6 +553,7 @@ model Partner {
   paymentTermsDays Int       @default(0)
   isActive       Boolean     @default(true)
   salesOrders    SalesOrder[]
+  purchaseOrders PurchaseOrder[]
   invoices       Invoice[]
   creditNotes    CreditNote[]
   customerPayments CustomerPayment[]
@@ -571,6 +598,7 @@ model TaxCode {
   effectiveTo     DateTime?
   isActive        Boolean   @default(true)
   salesOrderLines SalesOrderLine[]
+  purchaseOrderLines PurchaseOrderLine[]
   invoiceLines    InvoiceLine[]
   creditNoteLines CreditNoteLine[]
   createdAt       DateTime  @default(now())
@@ -855,6 +883,67 @@ model SalesOrderLine {
   updatedAt           DateTime      @updatedAt
 
   @@index([tenantId, salesOrderId])
+  @@index([tenantId, productId])
+}
+
+model PurchaseOrder {
+  id             String                      @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference      String
+  supplierId     String
+  supplier       Partner                     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  branchId       String
+  branch         Branch                      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  warehouseId    String
+  warehouse      Warehouse                   @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status         PurchaseOrderStatus         @default(DRAFT)
+  approvalStatus PurchaseOrderApprovalStatus @default(NOT_REQUIRED)
+  orderDate      DateTime                    @default(now())
+  expectedDate   DateTime?
+  currencyCode   String                      @default("NGN")
+  subtotalMinor  Int                         @default(0)
+  taxTotalMinor  Int                         @default(0)
+  grandTotalMinor Int                        @default(0)
+  createdByUserId String?
+  createdByUser  User?                       @relation("CreatedPurchaseOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lines          PurchaseOrderLine[]
+  version        Int                         @default(1)
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, supplierId, orderDate])
+  @@index([tenantId, branchId])
+  @@index([tenantId, warehouseId])
+}
+
+model PurchaseOrderLine {
+  id                  String        @id @default(uuid())
+  tenantId            String
+  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrderId     String
+  purchaseOrder       PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  productId           String
+  product             Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  descriptionSnapshot String
+  orderedQty          Decimal       @db.Decimal(18, 6)
+  unitId              String
+  unit                UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  baseQty             Decimal       @db.Decimal(18, 6)
+  unitCostMinor       Int
+  taxCodeId           String?
+  taxCode             TaxCode?      @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  lineSubtotalMinor   Int
+  taxTotalMinor       Int           @default(0)
+  lineTotalMinor      Int
+  receivedQty         Decimal       @default(0) @db.Decimal(18, 6)
+  cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([tenantId, purchaseOrderId])
   @@index([tenantId, productId])
 }
 

@@ -29,6 +29,7 @@ This is the first backend foundation. It includes:
 - Draft credit note generation from inspected customer returns with duplicate-return credit protection.
 - Customer payment recording with invoice outstanding-balance settlement.
 - Sales reporting read models for control summary, receivables aging and fulfilment exceptions.
+- Purchase order foundation for supplier orders, draft updates, submission and cancellation.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -126,6 +127,12 @@ npm run start:dev
 - `POST /api/sales/returns/customer` creates a customer return request against posted dispatch lines.
 - `POST /api/sales/returns/:returnId/receive` receives customer return lines and classifies them as restocked or quarantined.
 - `POST /api/sales/returns/:returnId/credit-note` generates a draft credit note from an inspected customer return.
+- `GET /api/purchasing/orders` lists purchase orders with supplier, branch, warehouse and lines.
+- `GET /api/purchasing/orders/:orderId` returns a purchase order detail.
+- `POST /api/purchasing/orders` creates a draft purchase order.
+- `PATCH /api/purchasing/orders/:orderId` updates a draft purchase order.
+- `POST /api/purchasing/orders/:orderId/submit` submits a draft purchase order for approval.
+- `POST /api/purchasing/orders/:orderId/cancel` cancels a draft or awaiting-approval purchase order.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
