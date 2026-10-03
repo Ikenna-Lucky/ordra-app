@@ -14,6 +14,7 @@ This is the first backend foundation. It includes:
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
 - Commercial and finance setup data for chart accounts, tax codes, bank accounts and price lists.
+- Inventory foundation for stock balances, movement history, availability and opening/adjustment postings.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -67,6 +68,9 @@ npm run start:dev
 - `GET /api/master-data/price-lists` lists price lists and items.
 - `POST /api/master-data/price-lists` creates a price list.
 - `POST /api/master-data/price-lists/:priceListId/items` creates a price list item.
+- `GET /api/inventory/availability` lists stock balances with available quantity.
+- `GET /api/inventory/products/:productId/stock-card` lists product stock movements.
+- `POST /api/inventory/adjustments` posts an opening stock or adjustment movement.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

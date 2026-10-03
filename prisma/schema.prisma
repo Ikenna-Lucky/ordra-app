@@ -56,6 +56,21 @@ enum TaxType {
   OTHER
 }
 
+enum StockMovementType {
+  OPENING
+  ADJUSTMENT
+  RECEIPT
+  DISPATCH
+  TRANSFER_IN
+  TRANSFER_OUT
+  RETURN_IN
+  RETURN_OUT
+  QUARANTINE_IN
+  QUARANTINE_OUT
+  RESERVATION
+  RESERVATION_RELEASE
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -79,6 +94,8 @@ model Tenant {
   bankAccounts    BankAccount[]
   priceLists      PriceList[]
   priceListItems  PriceListItem[]
+  stockBalances   StockBalance[]
+  stockMovements  StockMovement[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -114,6 +131,8 @@ model Warehouse {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   membershipScopes MembershipWarehouseScope[]
+  stockBalances StockBalance[]
+  stockMovements StockMovement[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -129,6 +148,7 @@ model User {
   memberships   Membership[]
   auditEvents   AuditEvent[]
   sessions      Session[]
+  stockMovements StockMovement[]
 }
 
 model Membership {
@@ -292,6 +312,8 @@ model Product {
   isActive          Boolean       @default(true)
   conversions       ProductUnitConversion[]
   priceListItems    PriceListItem[]
+  stockBalances     StockBalance[]
+  stockMovements    StockMovement[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -432,6 +454,52 @@ model PriceListItem {
 
   @@unique([priceListId, productId, effectiveFrom])
   @@index([tenantId, productId])
+}
+
+model StockBalance {
+  id                   String   @id @default(uuid())
+  tenantId             String
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  productId            String
+  product              Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouseId          String
+  warehouse            Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  onHandQty            Decimal  @default(0) @db.Decimal(18, 6)
+  reservedQty          Decimal  @default(0) @db.Decimal(18, 6)
+  quarantinedQty       Decimal  @default(0) @db.Decimal(18, 6)
+  inTransitInQty       Decimal  @default(0) @db.Decimal(18, 6)
+  weightedAvgCostMinor Int?
+  version              Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([tenantId, productId, warehouseId])
+  @@index([tenantId, warehouseId])
+  @@index([tenantId, productId])
+}
+
+model StockMovement {
+  id               String            @id @default(uuid())
+  tenantId         String
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  productId        String
+  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouseId      String
+  warehouse        Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  movementType     StockMovementType
+  quantityDelta    Decimal           @db.Decimal(18, 6)
+  costDeltaMinor   Int?
+  sourceType       String
+  sourceId         String?
+  reason           String?
+  postedAt         DateTime          @default(now())
+  postedByUserId   String?
+  postedByUser     User?             @relation(fields: [postedByUserId], references: [id], onDelete: SetNull)
+  createdAt        DateTime          @default(now())
+
+  @@index([tenantId, productId, postedAt])
+  @@index([tenantId, warehouseId, postedAt])
+  @@index([tenantId, sourceType, sourceId])
 }
 
 model IdempotencyKey {
