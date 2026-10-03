@@ -17,6 +17,7 @@ This is the first backend foundation. It includes:
 - Inventory foundation for stock balances, movement history, availability and opening/adjustment postings.
 - Stock reservation and release workflow with transactional reserved quantity updates.
 - Warehouse transfer workflow for requested, dispatched and received stock movements.
+- Quarantine/hold workflow for stock inspection or issue resolution.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -80,6 +81,8 @@ npm run start:dev
 - `POST /api/inventory/transfers` creates a warehouse transfer.
 - `POST /api/inventory/transfers/:transferId/dispatch` dispatches transfer stock from source warehouse.
 - `POST /api/inventory/transfers/:transferId/receive` receives transfer stock into destination warehouse.
+- `POST /api/inventory/quarantine` moves available stock into quarantine.
+- `POST /api/inventory/quarantine/release` releases quarantined stock back to availability.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

@@ -6,6 +6,7 @@ import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateStockTransferDto } from './dto/create-stock-transfer.dto';
 import { CreateStockReservationDto } from './dto/create-stock-reservation.dto';
 import { PostStockAdjustmentDto } from './dto/post-stock-adjustment.dto';
+import { QuarantineStockDto } from './dto/quarantine-stock.dto';
 import { ReleaseStockReservationDto } from './dto/release-stock-reservation.dto';
 
 const DECIMAL_ZERO = new Prisma.Decimal(0);
@@ -530,6 +531,150 @@ export class InventoryService {
         });
 
         return updatedTransfer;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+  }
+
+  async quarantineStock(context: TenantContext, dto: QuarantineStockDto) {
+    const quantity = new Prisma.Decimal(dto.quantity);
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        await this.assertProduct(context, dto.productId, tx);
+        await this.assertWarehouse(context, dto.warehouseId, tx);
+
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            tenantId_productId_warehouseId: {
+              tenantId: context.tenantId,
+              productId: dto.productId,
+              warehouseId: dto.warehouseId
+            }
+          }
+        });
+
+        if (!balance) {
+          throw new BadRequestException('No stock balance exists for this product and warehouse.');
+        }
+
+        const availableQty = this.availableQuantity(balance);
+
+        if (availableQty.lt(quantity)) {
+          throw new BadRequestException('Insufficient available stock to quarantine.');
+        }
+
+        const updateResult = await tx.stockBalance.updateMany({
+          where: { id: balance.id, version: balance.version },
+          data: {
+            quarantinedQty: balance.quarantinedQty.plus(quantity),
+            version: { increment: 1 }
+          }
+        });
+
+        if (updateResult.count !== 1) {
+          throw new BadRequestException('Stock balance changed while quarantining. Please retry.');
+        }
+
+        const movement = await tx.stockMovement.create({
+          data: {
+            tenantId: context.tenantId,
+            productId: dto.productId,
+            warehouseId: dto.warehouseId,
+            movementType: StockMovementType.QUARANTINE_IN,
+            quantityDelta: quantity,
+            sourceType: dto.sourceType ?? 'quarantine',
+            sourceId: dto.sourceId,
+            reason: dto.reason ?? 'Stock moved into quarantine.',
+            postedByUserId: context.userId
+          }
+        });
+
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'STOCK_QUARANTINED',
+            entityType: 'StockMovement',
+            entityId: movement.id,
+            metadata: {
+              productId: dto.productId,
+              warehouseId: dto.warehouseId,
+              quantity: quantity.toString()
+            }
+          }
+        });
+
+        return { movement };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    );
+  }
+
+  async releaseQuarantinedStock(context: TenantContext, dto: QuarantineStockDto) {
+    const quantity = new Prisma.Decimal(dto.quantity);
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        await this.assertProduct(context, dto.productId, tx);
+        await this.assertWarehouse(context, dto.warehouseId, tx);
+
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            tenantId_productId_warehouseId: {
+              tenantId: context.tenantId,
+              productId: dto.productId,
+              warehouseId: dto.warehouseId
+            }
+          }
+        });
+
+        if (!balance || balance.quarantinedQty.lt(quantity)) {
+          throw new BadRequestException('Insufficient quarantined stock to release.');
+        }
+
+        const updateResult = await tx.stockBalance.updateMany({
+          where: { id: balance.id, version: balance.version },
+          data: {
+            quarantinedQty: balance.quarantinedQty.minus(quantity),
+            version: { increment: 1 }
+          }
+        });
+
+        if (updateResult.count !== 1) {
+          throw new BadRequestException('Stock balance changed while releasing quarantine. Please retry.');
+        }
+
+        const movement = await tx.stockMovement.create({
+          data: {
+            tenantId: context.tenantId,
+            productId: dto.productId,
+            warehouseId: dto.warehouseId,
+            movementType: StockMovementType.QUARANTINE_OUT,
+            quantityDelta: quantity.negated(),
+            sourceType: dto.sourceType ?? 'quarantine',
+            sourceId: dto.sourceId,
+            reason: dto.reason ?? 'Stock released from quarantine.',
+            postedByUserId: context.userId
+          }
+        });
+
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'STOCK_QUARANTINE_RELEASED',
+            entityType: 'StockMovement',
+            entityId: movement.id,
+            metadata: {
+              productId: dto.productId,
+              warehouseId: dto.warehouseId,
+              quantity: quantity.toString()
+            }
+          }
+        });
+
+        return { movement };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     );

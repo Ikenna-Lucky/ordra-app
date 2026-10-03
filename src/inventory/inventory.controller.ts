@@ -6,6 +6,7 @@ import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateStockReservationDto } from './dto/create-stock-reservation.dto';
 import { CreateStockTransferDto } from './dto/create-stock-transfer.dto';
 import { PostStockAdjustmentDto } from './dto/post-stock-adjustment.dto';
+import { QuarantineStockDto } from './dto/quarantine-stock.dto';
 import { ReleaseStockReservationDto } from './dto/release-stock-reservation.dto';
 import { InventoryService } from './inventory.service';
 
@@ -80,5 +81,17 @@ export class InventoryController {
   @RequirePermission('inventory.manage')
   receiveTransfer(@Req() request: Request, @Param('transferId') transferId: string) {
     return this.inventory.receiveTransfer(tenantContextFromRequest(request), transferId);
+  }
+
+  @Post('quarantine')
+  @RequirePermission('inventory.manage')
+  quarantineStock(@Req() request: Request, @Body() dto: QuarantineStockDto) {
+    return this.inventory.quarantineStock(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('quarantine/release')
+  @RequirePermission('inventory.manage')
+  releaseQuarantinedStock(@Req() request: Request, @Body() dto: QuarantineStockDto) {
+    return this.inventory.releaseQuarantinedStock(tenantContextFromRequest(request), dto);
   }
 }
