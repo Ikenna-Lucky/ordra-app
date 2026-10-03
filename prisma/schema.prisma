@@ -71,6 +71,14 @@ enum StockMovementType {
   RESERVATION_RELEASE
 }
 
+enum StockReservationStatus {
+  ACTIVE
+  PARTIALLY_RELEASED
+  RELEASED
+  CONSUMED
+  CANCELLED
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -96,6 +104,7 @@ model Tenant {
   priceListItems  PriceListItem[]
   stockBalances   StockBalance[]
   stockMovements  StockMovement[]
+  stockReservations StockReservation[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -133,6 +142,7 @@ model Warehouse {
   membershipScopes MembershipWarehouseScope[]
   stockBalances StockBalance[]
   stockMovements StockMovement[]
+  stockReservations StockReservation[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -149,6 +159,7 @@ model User {
   auditEvents   AuditEvent[]
   sessions      Session[]
   stockMovements StockMovement[]
+  stockReservations StockReservation[]
 }
 
 model Membership {
@@ -314,6 +325,7 @@ model Product {
   priceListItems    PriceListItem[]
   stockBalances     StockBalance[]
   stockMovements    StockMovement[]
+  stockReservations StockReservation[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -499,6 +511,31 @@ model StockMovement {
 
   @@index([tenantId, productId, postedAt])
   @@index([tenantId, warehouseId, postedAt])
+  @@index([tenantId, sourceType, sourceId])
+}
+
+model StockReservation {
+  id             String                 @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  productId      String
+  product        Product                @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouseId    String
+  warehouse      Warehouse              @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  quantity       Decimal                @db.Decimal(18, 6)
+  releasedQty    Decimal                @default(0) @db.Decimal(18, 6)
+  consumedQty    Decimal                @default(0) @db.Decimal(18, 6)
+  status         StockReservationStatus @default(ACTIVE)
+  sourceType     String
+  sourceId       String?
+  sourceLineId   String?
+  createdByUserId String?
+  createdByUser User?                  @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  releasedAt     DateTime?
+
+  @@index([tenantId, productId, warehouseId, status])
   @@index([tenantId, sourceType, sourceId])
 }
 

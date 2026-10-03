@@ -15,6 +15,7 @@ This is the first backend foundation. It includes:
 - Master data foundation for units, product categories, products, customers and suppliers.
 - Commercial and finance setup data for chart accounts, tax codes, bank accounts and price lists.
 - Inventory foundation for stock balances, movement history, availability and opening/adjustment postings.
+- Stock reservation and release workflow with transactional reserved quantity updates.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -71,6 +72,9 @@ npm run start:dev
 - `GET /api/inventory/availability` lists stock balances with available quantity.
 - `GET /api/inventory/products/:productId/stock-card` lists product stock movements.
 - `POST /api/inventory/adjustments` posts an opening stock or adjustment movement.
+- `GET /api/inventory/reservations` lists stock reservations.
+- `POST /api/inventory/reservations` reserves available stock.
+- `POST /api/inventory/reservations/:reservationId/release` releases reserved stock.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
