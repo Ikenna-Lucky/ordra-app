@@ -95,6 +95,30 @@ enum StockCountStatus {
   CANCELLED
 }
 
+enum SalesOrderStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  CANCELLED
+  REJECTED
+}
+
+enum SalesOrderApprovalStatus {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+}
+
+enum SalesOrderReservationStatus {
+  NOT_RESERVED
+  PARTIALLY_RESERVED
+  RESERVED
+  SHORTAGE
+  RELEASED
+}
+
 model Tenant {
   id              String           @id @default(uuid())
   name            String
@@ -125,6 +149,8 @@ model Tenant {
   stockTransferLines StockTransferLine[]
   stockCounts     StockCount[]
   stockCountLines StockCountLine[]
+  salesOrders     SalesOrder[]
+  salesOrderLines SalesOrderLine[]
   auditEvents     AuditEvent[]
   idempotencyKeys IdempotencyKey[]
   sessions        Session[]
@@ -142,6 +168,7 @@ model Branch {
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
   warehouses Warehouse[]
+  salesOrders SalesOrder[]
   membershipScopes MembershipBranchScope[]
 
   @@unique([tenantId, code])
@@ -166,6 +193,7 @@ model Warehouse {
   sourceStockTransfers StockTransfer[] @relation("SourceWarehouseTransfers")
   destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
   stockCounts StockCount[]
+  salesOrders SalesOrder[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -186,6 +214,7 @@ model User {
   requestedStockTransfers StockTransfer[] @relation("RequestedStockTransfers")
   countedStockCounts StockCount[] @relation("CountedStockCounts")
   postedStockCounts StockCount[] @relation("PostedStockCounts")
+  createdSalesOrders SalesOrder[] @relation("CreatedSalesOrders")
 }
 
 model Membership {
@@ -324,6 +353,7 @@ model UnitOfMeasure {
   products      Product[]
   conversionsFrom ProductUnitConversion[] @relation("ConversionFromUnit")
   conversionsTo   ProductUnitConversion[] @relation("ConversionToUnit")
+  salesOrderLines SalesOrderLine[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -354,6 +384,7 @@ model Product {
   stockReservations StockReservation[]
   stockTransferLines StockTransferLine[]
   stockCountLines StockCountLine[]
+  salesOrderLines SalesOrderLine[]
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
@@ -397,6 +428,7 @@ model Partner {
   currencyCode   String      @default("NGN")
   paymentTermsDays Int       @default(0)
   isActive       Boolean     @default(true)
+  salesOrders    SalesOrder[]
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -436,6 +468,7 @@ model TaxCode {
   effectiveFrom   DateTime
   effectiveTo     DateTime?
   isActive        Boolean   @default(true)
+  salesOrderLines SalesOrderLine[]
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -648,6 +681,70 @@ model StockCountLine {
   updatedAt         DateTime   @updatedAt
 
   @@unique([stockCountId, productId])
+  @@index([tenantId, productId])
+}
+
+model SalesOrder {
+  id                String                      @id @default(uuid())
+  tenantId          String
+  tenant            Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference         String
+  customerId        String
+  customer          Partner                     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  branchId          String
+  branch            Branch                      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  warehouseId       String
+  warehouse         Warehouse                   @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status            SalesOrderStatus            @default(DRAFT)
+  approvalStatus    SalesOrderApprovalStatus    @default(NOT_REQUIRED)
+  reservationStatus SalesOrderReservationStatus @default(NOT_RESERVED)
+  orderDate         DateTime                    @default(now())
+  dueDate           DateTime?
+  currencyCode      String                      @default("NGN")
+  subtotalMinor     Int                         @default(0)
+  taxTotalMinor     Int                         @default(0)
+  grandTotalMinor   Int                         @default(0)
+  createdByUserId   String?
+  createdByUser     User?                       @relation("CreatedSalesOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lines             SalesOrderLine[]
+  version           Int                         @default(1)
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, customerId, orderDate])
+  @@index([tenantId, branchId])
+  @@index([tenantId, warehouseId])
+}
+
+model SalesOrderLine {
+  id                  String        @id @default(uuid())
+  tenantId            String
+  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  salesOrderId        String
+  salesOrder          SalesOrder    @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  productId           String
+  product             Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  descriptionSnapshot String
+  orderedQty          Decimal       @db.Decimal(18, 6)
+  unitId              String
+  unit                UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  baseQty             Decimal       @db.Decimal(18, 6)
+  unitPriceMinor      Int
+  discountMinor       Int           @default(0)
+  taxCodeId           String?
+  taxCode             TaxCode?      @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  lineSubtotalMinor   Int
+  taxTotalMinor       Int           @default(0)
+  lineTotalMinor      Int
+  reservedQty         Decimal       @default(0) @db.Decimal(18, 6)
+  dispatchedQty       Decimal       @default(0) @db.Decimal(18, 6)
+  cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([tenantId, salesOrderId])
   @@index([tenantId, productId])
 }
 

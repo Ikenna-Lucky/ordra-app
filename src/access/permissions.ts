@@ -36,6 +36,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Create and manage products, units, categories, customers and suppliers.',
   },
   {
+    key: 'sales.orders.read',
+    description: 'View sales orders and approval state.',
+  },
+  {
     key: 'sales.orders.manage',
     description: 'Create and manage sales orders.',
   },
