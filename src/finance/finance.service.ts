@@ -1,0 +1,403 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  AccountingPeriodStatus,
+  JournalSourceType,
+  JournalStatus,
+  JournalType,
+  Prisma,
+} from '@prisma/client';
+import { PrismaService } from '../database/prisma.service';
+import { TenantContext } from '../tenancy/tenancy.service';
+import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
+import {
+  CreateManualJournalDto,
+  CreateManualJournalLineDto,
+} from './dto/create-manual-journal.dto';
+
+@Injectable()
+export class FinanceService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  listAccountingPeriods(context: TenantContext) {
+    return this.prisma.accountingPeriod.findMany({
+      where: { tenantId: context.tenantId },
+      orderBy: { periodStart: 'desc' },
+    });
+  }
+
+  async createAccountingPeriod(context: TenantContext, dto: CreateAccountingPeriodDto) {
+    const periodStart = new Date(dto.periodStart);
+    const periodEnd = new Date(dto.periodEnd);
+    this.assertDateOrder(periodStart, periodEnd, 'Period end cannot be before period start.');
+
+    return this.prisma.$transaction(async (tx) => {
+      // Period overlap creates ambiguous posting rules, so reject it at creation time.
+      const overlappingPeriod = await tx.accountingPeriod.findFirst({
+        where: {
+          tenantId: context.tenantId,
+          periodStart: { lte: periodEnd },
+          periodEnd: { gte: periodStart },
+        },
+      });
+
+      if (overlappingPeriod) {
+        throw new BadRequestException('Accounting period overlaps an existing period.');
+      }
+
+      const period = await tx.accountingPeriod.create({
+        data: {
+          tenantId: context.tenantId,
+          name: dto.name,
+          periodStart,
+          periodEnd,
+        },
+      });
+
+      await this.recordFinanceAudit(tx, context, period.id, 'ACCOUNTING_PERIOD_CREATED', {
+        name: period.name,
+        periodStart: period.periodStart.toISOString(),
+        periodEnd: period.periodEnd.toISOString(),
+      });
+
+      return period;
+    });
+  }
+
+  async lockAccountingPeriod(context: TenantContext, periodId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const period = await tx.accountingPeriod.findFirst({
+        where: { id: periodId, tenantId: context.tenantId },
+      });
+
+      if (!period) {
+        throw new NotFoundException('Accounting period not found for this tenant.');
+      }
+
+      if (
+        period.status !== AccountingPeriodStatus.OPEN &&
+        period.status !== AccountingPeriodStatus.REOPENED
+      ) {
+        throw new BadRequestException('Only open or reopened accounting periods can be locked.');
+      }
+
+      const unpostedJournalCount = await tx.journal.count({
+        where: {
+          tenantId: context.tenantId,
+          periodId: period.id,
+          status: { in: [JournalStatus.DRAFT, JournalStatus.PENDING_APPROVAL] },
+        },
+      });
+
+      if (unpostedJournalCount > 0) {
+        throw new BadRequestException('Accounting period has unposted journals.');
+      }
+
+      const lockedPeriod = await tx.accountingPeriod.update({
+        where: { id: period.id },
+        data: {
+          status: AccountingPeriodStatus.LOCKED,
+          lockedAt: new Date(),
+          lockedByUserId: context.userId,
+        },
+      });
+
+      await this.recordFinanceAudit(tx, context, period.id, 'ACCOUNTING_PERIOD_LOCKED', {
+        name: period.name,
+      });
+
+      return lockedPeriod;
+    });
+  }
+
+  listJournals(context: TenantContext) {
+    return this.prisma.journal.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.journalInclude(),
+      orderBy: { journalDate: 'desc' },
+    });
+  }
+
+  async getJournal(context: TenantContext, journalId: string) {
+    const journal = await this.prisma.journal.findFirst({
+      where: { id: journalId, tenantId: context.tenantId },
+      include: this.journalInclude(),
+    });
+
+    if (!journal) {
+      throw new NotFoundException('Journal not found for this tenant.');
+    }
+
+    return journal;
+  }
+
+  async createManualJournal(context: TenantContext, dto: CreateManualJournalDto) {
+    const journalDate = new Date(dto.journalDate);
+    const reference = dto.reference.toUpperCase();
+
+    return this.prisma.$transaction(async (tx) => {
+      const period = await this.findOpenPeriodForDate(context, journalDate, tx);
+      const lineDrafts = await this.buildJournalLineDrafts(context, dto.lines, tx);
+      this.assertBalancedJournal(lineDrafts);
+
+      const duplicateReference = await tx.journal.findUnique({
+        where: {
+          tenantId_reference: {
+            tenantId: context.tenantId,
+            reference,
+          },
+        },
+      });
+
+      if (duplicateReference) {
+        throw new BadRequestException('Journal reference already exists for this tenant.');
+      }
+
+      const journal = await tx.journal.create({
+        data: {
+          tenantId: context.tenantId,
+          reference,
+          journalType: JournalType.MANUAL,
+          sourceType: JournalSourceType.MANUAL,
+          journalDate,
+          periodId: period.id,
+          memo: dto.memo,
+          lines: { create: lineDrafts },
+        },
+        include: this.journalInclude(),
+      });
+
+      await this.recordFinanceAudit(tx, context, journal.id, 'MANUAL_JOURNAL_CREATED', {
+        reference: journal.reference,
+        journalDate: journal.journalDate.toISOString(),
+        periodId: period.id,
+      });
+
+      return journal;
+    });
+  }
+
+  async postJournal(context: TenantContext, journalId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const journal = await tx.journal.findFirst({
+          where: { id: journalId, tenantId: context.tenantId },
+          include: { period: true, lines: true },
+        });
+
+        if (!journal) {
+          throw new NotFoundException('Journal not found for this tenant.');
+        }
+
+        if (journal.status === JournalStatus.POSTED) {
+          return tx.journal.findFirstOrThrow({
+            where: { id: journal.id, tenantId: context.tenantId },
+            include: this.journalInclude(),
+          });
+        }
+
+        if (journal.status !== JournalStatus.DRAFT) {
+          throw new BadRequestException('Only draft journals can be posted.');
+        }
+
+        if (!this.isPostingPeriod(journal.period.status)) {
+          throw new BadRequestException('Journal period is closed for posting.');
+        }
+
+        if (journal.lines.length < 2) {
+          throw new BadRequestException('Journal must have at least two lines before posting.');
+        }
+
+        // This is the core ledger invariant: posted journals must balance exactly.
+        this.assertBalancedJournal(journal.lines);
+
+        const postResult = await tx.journal.updateMany({
+          where: { id: journal.id, tenantId: context.tenantId, status: JournalStatus.DRAFT },
+          data: {
+            status: JournalStatus.POSTED,
+            postedAt: new Date(),
+            postedByUserId: context.userId,
+          },
+        });
+
+        if (postResult.count !== 1) {
+          throw new BadRequestException('Journal changed while posting. Please retry.');
+        }
+
+        const postedJournal = await tx.journal.findFirstOrThrow({
+          where: { id: journal.id, tenantId: context.tenantId },
+          include: this.journalInclude(),
+        });
+
+        await this.recordFinanceAudit(tx, context, journal.id, 'JOURNAL_POSTED', {
+          reference: journal.reference,
+          journalDate: journal.journalDate.toISOString(),
+          periodId: journal.periodId,
+        });
+
+        return postedJournal;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  private async buildJournalLineDrafts(
+    context: TenantContext,
+    lines: CreateManualJournalLineDto[],
+    tx: Prisma.TransactionClient,
+  ) {
+    const accountIds = [...new Set(lines.map((line) => line.accountId))];
+    const accounts = await tx.chartAccount.findMany({
+      where: {
+        id: { in: accountIds },
+        tenantId: context.tenantId,
+        isActive: true,
+        isPosting: true,
+      },
+    });
+    const accountsById = new Map(accounts.map((account) => [account.id, account]));
+
+    return Promise.all(
+      lines.map(async (line) => {
+        if (!accountsById.has(line.accountId)) {
+          throw new BadRequestException('Journal line account must be an active posting account.');
+        }
+
+        if (line.partnerId) {
+          await this.assertTenantPartner(context, line.partnerId, tx);
+        }
+
+        if (line.productId) {
+          await this.assertTenantProduct(context, line.productId, tx);
+        }
+
+        const debitMinor = line.debitMinor ?? 0;
+        const creditMinor = line.creditMinor ?? 0;
+
+        if (debitMinor <= 0 && creditMinor <= 0) {
+          throw new BadRequestException('Journal line must have either a debit or credit amount.');
+        }
+
+        if (debitMinor > 0 && creditMinor > 0) {
+          throw new BadRequestException('Journal line cannot have both debit and credit amounts.');
+        }
+
+        return {
+          tenantId: context.tenantId,
+          accountId: line.accountId,
+          debitMinor,
+          creditMinor,
+          partnerId: line.partnerId,
+          productId: line.productId,
+          memo: line.memo,
+        };
+      }),
+    );
+  }
+
+  private async findOpenPeriodForDate(
+    context: TenantContext,
+    journalDate: Date,
+    tx: Prisma.TransactionClient,
+  ) {
+    const period = await tx.accountingPeriod.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        periodStart: { lte: journalDate },
+        periodEnd: { gte: journalDate },
+        status: { in: [AccountingPeriodStatus.OPEN, AccountingPeriodStatus.REOPENED] },
+      },
+    });
+
+    if (!period) {
+      throw new BadRequestException('No open accounting period covers this journal date.');
+    }
+
+    return period;
+  }
+
+  private assertBalancedJournal(
+    lines: Array<{ debitMinor: number; creditMinor: number }>,
+  ) {
+    const totals = lines.reduce(
+      (total, line) => ({
+        debitMinor: total.debitMinor + line.debitMinor,
+        creditMinor: total.creditMinor + line.creditMinor,
+      }),
+      { debitMinor: 0, creditMinor: 0 },
+    );
+
+    if (totals.debitMinor <= 0 || totals.creditMinor <= 0) {
+      throw new BadRequestException('Journal must contain debit and credit amounts.');
+    }
+
+    if (totals.debitMinor !== totals.creditMinor) {
+      throw new BadRequestException('Journal debits and credits must balance before posting.');
+    }
+  }
+
+  private isPostingPeriod(status: AccountingPeriodStatus) {
+    return status === AccountingPeriodStatus.OPEN || status === AccountingPeriodStatus.REOPENED;
+  }
+
+  private assertDateOrder(startDate: Date, endDate: Date, message: string) {
+    if (endDate < startDate) {
+      throw new BadRequestException(message);
+    }
+  }
+
+  private async assertTenantPartner(
+    context: TenantContext,
+    partnerId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const partner = await tx.partner.findFirst({
+      where: { id: partnerId, tenantId: context.tenantId },
+    });
+
+    if (!partner) {
+      throw new NotFoundException('Journal partner not found for this tenant.');
+    }
+  }
+
+  private async assertTenantProduct(
+    context: TenantContext,
+    productId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const product = await tx.product.findFirst({
+      where: { id: productId, tenantId: context.tenantId },
+    });
+
+    if (!product) {
+      throw new NotFoundException('Journal product not found for this tenant.');
+    }
+  }
+
+  private journalInclude() {
+    return {
+      period: true,
+      postedByUser: { select: { id: true, email: true, displayName: true } },
+      reversalOfJournal: true,
+      lines: { include: { account: true, partner: true, product: true } },
+    };
+  }
+
+  private async recordFinanceAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'Finance',
+        entityId,
+        metadata,
+      },
+    });
+  }
+}

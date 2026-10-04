@@ -36,6 +36,7 @@ This is the first backend foundation. It includes:
 - Supplier bill posting from draft to posted payable state with audit history.
 - Supplier payment recording against posted supplier bills with outstanding-balance settlement.
 - Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
+- Finance foundation for accounting periods, manual journals and balanced journal posting.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -153,6 +154,13 @@ npm run start:dev
 - `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill.
 - `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill.
 - `POST /api/purchasing/receipts/:receiptId/bill` generates a draft supplier bill from a posted goods receipt.
+- `GET /api/finance/periods` lists accounting periods.
+- `POST /api/finance/periods` creates an accounting period.
+- `POST /api/finance/periods/:periodId/lock` locks an accounting period when no draft journals remain.
+- `GET /api/finance/journals` lists journals with lines.
+- `GET /api/finance/journals/:journalId` returns a journal detail.
+- `POST /api/finance/journals/manual` creates a balanced draft manual journal.
+- `POST /api/finance/journals/:journalId/post` posts a balanced draft journal.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

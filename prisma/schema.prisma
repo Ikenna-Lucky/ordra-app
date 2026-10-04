@@ -49,6 +49,38 @@ enum AccountType {
   EXPENSE
 }
 
+enum AccountingPeriodStatus {
+  OPEN
+  CLOSING
+  LOCKED
+  REOPENED
+}
+
+enum JournalType {
+  AUTOMATIC
+  MANUAL
+  REVERSAL
+  ADJUSTMENT
+}
+
+enum JournalStatus {
+  DRAFT
+  PENDING_APPROVAL
+  POSTED
+  REVERSED
+  CANCELLED
+}
+
+enum JournalSourceType {
+  INVOICE
+  RECEIPT
+  DISPATCH
+  BILL
+  PAYMENT
+  STOCK_ADJUSTMENT
+  MANUAL
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -275,6 +307,9 @@ model Tenant {
   productUnitConversions      ProductUnitConversion[]
   partners                    Partner[]
   chartAccounts               ChartAccount[]
+  accountingPeriods           AccountingPeriod[]
+  journals                    Journal[]
+  journalLines                JournalLine[]
   taxCodes                    TaxCode[]
   bankAccounts                BankAccount[]
   priceLists                  PriceList[]
@@ -382,6 +417,8 @@ model User {
   postedPurchaseReceipts      PurchaseReceipt[]            @relation("PostedPurchaseReceipts")
   postedDispatches            Dispatch[]                   @relation("PostedDispatches")
   approvedReturns             Return[]                     @relation("ApprovedReturns")
+  lockedAccountingPeriods     AccountingPeriod[]           @relation("LockedAccountingPeriods")
+  postedJournals              Journal[]                    @relation("PostedJournals")
 }
 
 model Membership {
@@ -556,6 +593,7 @@ model Product {
   purchaseOrderLines   PurchaseOrderLine[]
   purchaseReceiptLines PurchaseReceiptLine[]
   supplierBillLines    SupplierBillLine[]
+  journalLines         JournalLine[]
   dispatchLines        DispatchLine[]
   invoiceLines         InvoiceLine[]
   creditNoteLines      CreditNoteLine[]
@@ -610,6 +648,7 @@ model Partner {
   invoices         Invoice[]
   creditNotes      CreditNote[]
   customerPayments CustomerPayment[]
+  journalLines     JournalLine[]
   returns          Return[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
@@ -630,6 +669,7 @@ model ChartAccount {
   parent       ChartAccount?  @relation("ChartAccountParent", fields: [parentId], references: [id], onDelete: Restrict)
   children     ChartAccount[] @relation("ChartAccountParent")
   bankAccounts BankAccount[]
+  journalLines JournalLine[]
   isPosting    Boolean        @default(true)
   isActive     Boolean        @default(true)
   createdAt    DateTime       @default(now())
@@ -637,6 +677,81 @@ model ChartAccount {
 
   @@unique([tenantId, code])
   @@index([tenantId, accountType, isActive])
+}
+
+model AccountingPeriod {
+  id             String                 @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name           String
+  periodStart    DateTime
+  periodEnd      DateTime
+  status         AccountingPeriodStatus @default(OPEN)
+  lockedAt       DateTime?
+  lockedByUserId String?
+  lockedByUser   User?                  @relation("LockedAccountingPeriods", fields: [lockedByUserId], references: [id], onDelete: SetNull)
+  journals       Journal[]
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, periodStart, periodEnd])
+  @@index([tenantId, status, periodStart])
+  @@index([tenantId, periodEnd])
+}
+
+model Journal {
+  id                  String            @id @default(uuid())
+  tenantId            String
+  tenant              Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference           String
+  journalType         JournalType       @default(MANUAL)
+  status              JournalStatus     @default(DRAFT)
+  sourceType          JournalSourceType @default(MANUAL)
+  sourceId            String?
+  journalDate         DateTime
+  periodId            String
+  period              AccountingPeriod  @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  postedAt            DateTime?
+  postedByUserId      String?
+  postedByUser        User?             @relation("PostedJournals", fields: [postedByUserId], references: [id], onDelete: SetNull)
+  reversalOfJournalId String?
+  reversalOfJournal   Journal?          @relation("JournalReversal", fields: [reversalOfJournalId], references: [id], onDelete: Restrict)
+  reversals           Journal[]         @relation("JournalReversal")
+  memo                String?
+  lines               JournalLine[]
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, status, journalDate])
+  @@index([tenantId, periodId])
+  @@index([tenantId, sourceType, sourceId])
+  @@index([tenantId, reversalOfJournalId])
+}
+
+model JournalLine {
+  id          String       @id @default(uuid())
+  tenantId    String
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  journalId   String
+  journal     Journal      @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  accountId   String
+  account     ChartAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  debitMinor  Int          @default(0)
+  creditMinor Int          @default(0)
+  partnerId   String?
+  partner     Partner?     @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  productId   String?
+  product     Product?     @relation(fields: [productId], references: [id], onDelete: SetNull)
+  memo        String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([tenantId, journalId])
+  @@index([tenantId, accountId])
+  @@index([tenantId, partnerId])
+  @@index([tenantId, productId])
 }
 
 model TaxCode {
