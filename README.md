@@ -41,6 +41,7 @@ This is the first backend foundation. It includes:
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Supplier bill posting to balanced purchases, input VAT and payables journals.
+- Supplier payment posting to balanced payables and cash/bank journals.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -157,7 +158,7 @@ npm run start:dev
 - `GET /api/purchasing/payments` lists supplier payments.
 - `GET /api/purchasing/payments/:paymentId` returns a supplier payment detail.
 - `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill and creates its payable journal.
-- `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill.
+- `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill and creates its payment journal.
 - `POST /api/purchasing/receipts/:receiptId/bill` generates a draft supplier bill from a posted goods receipt.
 - `GET /api/finance/periods` lists accounting periods.
 - `POST /api/finance/periods` creates an accounting period.

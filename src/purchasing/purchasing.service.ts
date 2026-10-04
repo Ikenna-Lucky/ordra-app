@@ -447,16 +447,6 @@ export class PurchasingService {
           throw new BadRequestException('Payment date cannot be before bill date.');
         }
 
-        if (dto.bankAccountId) {
-          const bankAccount = await tx.bankAccount.findFirst({
-            where: { id: dto.bankAccountId, tenantId: context.tenantId, isActive: true },
-          });
-
-          if (!bankAccount) {
-            throw new NotFoundException('Bank account not found for this tenant.');
-          }
-        }
-
         const reference = dto.reference.toUpperCase();
         const duplicateReference = await tx.supplierPayment.findUnique({
           where: {
@@ -500,6 +490,13 @@ export class PurchasingService {
           include: this.supplierPaymentInclude(),
         });
 
+        // The AP settlement and cash/bank journal are part of the same payment decision.
+        const journal = await this.finance.createPostedSupplierPaymentJournal(
+          context,
+          payment,
+          tx,
+        );
+
         const billUpdate = await tx.supplierBill.updateMany({
           where: {
             id: bill.id,
@@ -525,12 +522,13 @@ export class PurchasingService {
           supplierBillReference: bill.reference,
           paymentId: payment.id,
           paymentReference: payment.reference,
+          journalId: journal.id,
+          journalReference: journal.reference,
           amountMinor: dto.amountMinor,
           outstandingMinor: updatedBill.outstandingMinor,
-          ledgerPostingDeferred: true,
         });
 
-        return { supplierBill: updatedBill, payment };
+        return { supplierBill: updatedBill, payment, journal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );

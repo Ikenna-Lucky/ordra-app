@@ -47,6 +47,15 @@ type SupplierBillJournalInput = {
   taxTotalMinor: number;
   grandTotalMinor: number;
 };
+type SupplierPaymentJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  supplierId: string;
+  bankAccountId: string | null;
+  paymentDate: Date;
+  amountMinor: number;
+};
 
 @Injectable()
 export class FinanceService {
@@ -670,6 +679,80 @@ export class FinanceService {
         postedAt: new Date(),
         postedByUserId: context.userId,
         memo: `Supplier bill posting for ${bill.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
+  async createPostedSupplierPaymentJournal(
+    context: TenantContext,
+    payment: SupplierPaymentJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Supplier payment already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
+    const accountsPayableAccount = await this.findPostingAccountByCode(
+      context,
+      '2000',
+      'Accounts payable account 2000 is required before supplier payment posting.',
+      tx,
+    );
+    const cashBankAccount = payment.bankAccountId
+      ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
+      : await this.findPostingAccountByCode(
+          context,
+          '1000',
+          'Cash or bank account 1000 is required before posting payments without a bank account.',
+          tx,
+        );
+
+    // Supplier payments settle AP immediately; reconciliation later proves the bank statement match.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: accountsPayableAccount.id,
+        debitMinor: payment.amountMinor,
+        creditMinor: 0,
+        partnerId: payment.supplierId,
+        memo: `Payable settled by supplier payment ${payment.reference}`,
+      },
+      {
+        tenantId: context.tenantId,
+        accountId: cashBankAccount.id,
+        debitMinor: 0,
+        creditMinor: payment.amountMinor,
+        partnerId: payment.supplierId,
+        memo: `Cash paid for supplier payment ${payment.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-SPAY-${payment.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+        journalDate: payment.paymentDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Supplier payment posting for ${payment.reference}`,
         lines: { create: lines },
       },
       include: this.journalInclude(),
