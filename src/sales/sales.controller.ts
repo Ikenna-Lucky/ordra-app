@@ -142,6 +142,12 @@ export class SalesController {
     return this.sales.getCreditNote(tenantContextFromRequest(request), creditNoteId);
   }
 
+  @Post('credit-notes/:creditNoteId/post')
+  @RequirePermission('finance.ledger.manage')
+  postCreditNote(@Req() request: Request, @Param('creditNoteId') creditNoteId: string) {
+    return this.sales.postCreditNote(tenantContextFromRequest(request), creditNoteId);
+  }
+
   @Get('payments')
   @RequirePermission('sales.orders.read')
   listCustomerPayments(@Req() request: Request) {

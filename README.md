@@ -40,6 +40,7 @@ This is the first backend foundation. It includes:
 - Finance reporting read models for trial balance and account ledger inspection.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
+- Customer credit note posting to balanced sales returns, tax and receivables journals.
 - Supplier bill posting to balanced purchases, input VAT and payables journals.
 - Supplier payment posting to balanced payables and cash/bank journals.
 - Audit event foundation.
@@ -129,6 +130,7 @@ npm run start:dev
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
 - `GET /api/sales/credit-notes` lists customer credit notes.
 - `GET /api/sales/credit-notes/:creditNoteId` returns a customer credit note detail.
+- `POST /api/sales/credit-notes/:creditNoteId/post` posts a draft customer credit note and creates its receivables reduction journal.
 - `GET /api/sales/payments` lists customer payments.
 - `GET /api/sales/payments/:paymentId` returns a customer payment detail.
 - `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against a posted invoice and creates its receipt journal.

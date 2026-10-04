@@ -37,6 +37,16 @@ type CustomerPaymentJournalInput = {
   paymentDate: Date;
   amountMinor: number;
 };
+type CreditNoteJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  customerId: string;
+  creditNoteDate: Date;
+  subtotalMinor: number;
+  taxTotalMinor: number;
+  grandTotalMinor: number;
+};
 type SupplierBillJournalInput = {
   id: string;
   tenantId: string;
@@ -586,6 +596,99 @@ export class FinanceService {
         postedAt: new Date(),
         postedByUserId: context.userId,
         memo: `Customer payment posting for ${payment.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
+  async createPostedCreditNoteJournal(
+    context: TenantContext,
+    creditNote: CreditNoteJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.CREDIT_NOTE,
+        sourceId: creditNote.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Credit note already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, creditNote.creditNoteDate, tx);
+    const salesReturnsAccount = await this.findPostingAccountByCode(
+      context,
+      '4100',
+      'Sales returns account 4100 is required before credit note posting.',
+      tx,
+    );
+    const receivablesAccount = await this.findPostingAccountByCode(
+      context,
+      '1100',
+      'Accounts receivable account 1100 is required before credit note posting.',
+      tx,
+    );
+    const vatPayableAccount =
+      creditNote.taxTotalMinor > 0
+        ? await this.findPostingAccountByCode(
+            context,
+            '2100',
+            'VAT payable account 2100 is required before posting taxed credit notes.',
+            tx,
+          )
+        : undefined;
+
+    // Credit notes reduce receivables and reverse the sales/tax effect without touching returned stock.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: salesReturnsAccount.id,
+        debitMinor: creditNote.subtotalMinor,
+        creditMinor: 0,
+        partnerId: creditNote.customerId,
+        memo: `Sales return for credit note ${creditNote.reference}`,
+      },
+      ...(creditNote.taxTotalMinor > 0 && vatPayableAccount
+        ? [
+            {
+              tenantId: context.tenantId,
+              accountId: vatPayableAccount.id,
+              debitMinor: creditNote.taxTotalMinor,
+              creditMinor: 0,
+              partnerId: creditNote.customerId,
+              memo: `Tax reversed for credit note ${creditNote.reference}`,
+            },
+          ]
+        : []),
+      {
+        tenantId: context.tenantId,
+        accountId: receivablesAccount.id,
+        debitMinor: 0,
+        creditMinor: creditNote.grandTotalMinor,
+        partnerId: creditNote.customerId,
+        memo: `Receivable reduced by credit note ${creditNote.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-CN-${creditNote.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.CREDIT_NOTE,
+        sourceId: creditNote.id,
+        journalDate: creditNote.creditNoteDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Credit note posting for ${creditNote.reference}`,
         lines: { create: lines },
       },
       include: this.journalInclude(),

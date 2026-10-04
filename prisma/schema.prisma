@@ -73,6 +73,7 @@ enum JournalStatus {
 
 enum JournalSourceType {
   INVOICE
+  CREDIT_NOTE
   RECEIPT
   DISPATCH
   BILL
