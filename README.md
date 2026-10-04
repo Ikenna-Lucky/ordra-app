@@ -178,6 +178,7 @@ npm run start:dev
 - `GET /api/finance/bank-statements/:statementId` returns one bank statement with lines and matches.
 - `POST /api/finance/bank-statements` imports a bank statement with line items.
 - `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches` accepts a manual match to a customer or supplier payment.
+- `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse` reverses an accepted reconciliation match.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

@@ -21,6 +21,7 @@ import {
 import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
+import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
 
 type LedgerReportDateRange = {
@@ -463,16 +464,11 @@ export class FinanceService {
         });
 
         const nextMatchedAmountMinor = line.matchedAmountMinor + dto.amountMinor;
-        const nextLineStatus =
-          nextMatchedAmountMinor === line.amountMinor
-            ? BankReconciliationLineStatus.MATCHED
-            : BankReconciliationLineStatus.PARTIALLY_MATCHED;
-
         await tx.bankStatementLine.update({
           where: { id: line.id },
           data: {
             matchedAmountMinor: nextMatchedAmountMinor,
-            status: nextLineStatus,
+            status: this.nextBankStatementLineStatus(line.amountMinor, nextMatchedAmountMinor),
           },
         });
 
@@ -490,6 +486,88 @@ export class FinanceService {
 
         return tx.bankStatement.findFirstOrThrow({
           where: { id: line.bankStatementId, tenantId: context.tenantId },
+          include: this.bankStatementInclude(),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseBankReconciliationMatch(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    matchId: string,
+    dto: ReverseBankReconciliationMatchDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const match = await tx.bankReconciliationMatch.findFirst({
+          where: {
+            id: matchId,
+            tenantId: context.tenantId,
+            statementLineId: lineId,
+          },
+          include: { statementLine: { include: { bankStatement: true } } },
+        });
+
+        if (!match || match.statementLine.bankStatementId !== statementId) {
+          throw new NotFoundException('Bank reconciliation match not found for this tenant.');
+        }
+
+        if (match.status !== BankReconciliationMatchStatus.ACCEPTED) {
+          throw new BadRequestException('Only accepted reconciliation matches can be reversed.');
+        }
+
+        if (match.statementLine.bankStatement.status === BankStatementStatus.CANCELLED) {
+          throw new BadRequestException('Cancelled bank statements cannot be changed.');
+        }
+
+        const nextMatchedAmountMinor = match.statementLine.matchedAmountMinor - match.amountMinor;
+        if (nextMatchedAmountMinor < 0) {
+          throw new BadRequestException('Bank statement line match state is inconsistent.');
+        }
+
+        await tx.bankReconciliationMatch.update({
+          where: { id: match.id },
+          data: {
+            status: BankReconciliationMatchStatus.REVERSED,
+            reversedAt: new Date(),
+            reverseReason: dto.reason,
+          },
+        });
+
+        await tx.bankStatementLine.update({
+          where: { id: match.statementLineId },
+          data: {
+            matchedAmountMinor: nextMatchedAmountMinor,
+            status: this.nextBankStatementLineStatus(
+              match.statementLine.amountMinor,
+              nextMatchedAmountMinor,
+            ),
+          },
+        });
+
+        await this.refreshBankStatementStatus(context, match.statementLine.bankStatementId, tx);
+
+        await this.recordFinanceAudit(
+          tx,
+          context,
+          match.id,
+          'BANK_RECONCILIATION_MATCH_REVERSED',
+          {
+            bankStatementId: match.statementLine.bankStatementId,
+            bankStatementReference: match.statementLine.bankStatement.reference,
+            statementLineId: match.statementLineId,
+            matchedEntityType: match.matchedEntityType,
+            matchedEntityId: match.matchedEntityId,
+            amountMinor: match.amountMinor,
+            reason: dto.reason,
+          },
+        );
+
+        return tx.bankStatement.findFirstOrThrow({
+          where: { id: match.statementLine.bankStatementId, tenantId: context.tenantId },
           include: this.bankStatementInclude(),
         });
       },
@@ -1362,6 +1440,18 @@ export class FinanceService {
           unmatchedCount === 0 ? BankStatementStatus.RECONCILED : BankStatementStatus.IMPORTED,
       },
     });
+  }
+
+  private nextBankStatementLineStatus(amountMinor: number, matchedAmountMinor: number) {
+    if (matchedAmountMinor === 0) {
+      return BankReconciliationLineStatus.UNMATCHED;
+    }
+
+    if (matchedAmountMinor === amountMinor) {
+      return BankReconciliationLineStatus.MATCHED;
+    }
+
+    return BankReconciliationLineStatus.PARTIALLY_MATCHED;
   }
 
   private assertBalancedJournal(

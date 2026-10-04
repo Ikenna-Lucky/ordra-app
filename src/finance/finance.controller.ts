@@ -8,6 +8,7 @@ import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
+import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
 import { FinanceService } from './finance.service';
 
@@ -92,6 +93,24 @@ export class FinanceController {
       tenantContextFromRequest(request),
       statementId,
       lineId,
+      dto,
+    );
+  }
+
+  @Post('bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse')
+  @RequirePermission('finance.ledger.manage')
+  reverseBankReconciliationMatch(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Param('matchId') matchId: string,
+    @Body() dto: ReverseBankReconciliationMatchDto,
+  ) {
+    return this.finance.reverseBankReconciliationMatch(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      matchId,
       dto,
     );
   }
