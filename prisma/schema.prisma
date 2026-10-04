@@ -212,6 +212,20 @@ enum CustomerPaymentStatus {
   VOIDED
 }
 
+enum SupplierPaymentMethod {
+  CASH
+  BANK_TRANSFER
+  POS
+  CARD
+  CHEQUE
+  OTHER
+}
+
+enum SupplierPaymentStatus {
+  RECORDED
+  VOIDED
+}
+
 enum ExternalValidationStatus {
   NOT_REQUIRED
   PENDING
@@ -290,6 +304,8 @@ model Tenant {
   creditNoteLines             CreditNoteLine[]
   customerPayments            CustomerPayment[]
   customerPaymentAllocations  CustomerPaymentAllocation[]
+  supplierPayments            SupplierPayment[]
+  supplierPaymentAllocations  SupplierPaymentAllocation[]
   returns                     Return[]
   returnLines                 ReturnLine[]
   auditEvents                 AuditEvent[]
@@ -590,6 +606,7 @@ model Partner {
   salesOrders      SalesOrder[]
   purchaseOrders   PurchaseOrder[]
   supplierBills    SupplierBill[]
+  supplierPayments SupplierPayment[]
   invoices         Invoice[]
   creditNotes      CreditNote[]
   customerPayments CustomerPayment[]
@@ -657,6 +674,7 @@ model BankAccount {
   ledgerAccount       ChartAccount?     @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
   isActive            Boolean           @default(true)
   customerPayments    CustomerPayment[]
+  supplierPayments    SupplierPayment[]
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 
@@ -1036,30 +1054,31 @@ model PurchaseReceiptLine {
 }
 
 model SupplierBill {
-  id                       String                    @id @default(uuid())
+  id                       String                      @id @default(uuid())
   tenantId                 String
-  tenant                   Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant                   Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   reference                String
   supplierInvoiceReference String?
   supplierId               String
-  supplier                 Partner                   @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  supplier                 Partner                     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   purchaseOrderId          String
-  purchaseOrder            PurchaseOrder             @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
-  purchaseReceiptId        String                    @unique
-  purchaseReceipt          PurchaseReceipt           @relation(fields: [purchaseReceiptId], references: [id], onDelete: Restrict)
-  status                   SupplierBillStatus        @default(DRAFT)
-  paymentStatus            SupplierBillPaymentStatus @default(UNPAID)
-  billDate                 DateTime                  @default(now())
+  purchaseOrder            PurchaseOrder               @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  purchaseReceiptId        String                      @unique
+  purchaseReceipt          PurchaseReceipt             @relation(fields: [purchaseReceiptId], references: [id], onDelete: Restrict)
+  status                   SupplierBillStatus          @default(DRAFT)
+  paymentStatus            SupplierBillPaymentStatus   @default(UNPAID)
+  billDate                 DateTime                    @default(now())
   dueDate                  DateTime
-  currencyCode             String                    @default("NGN")
-  subtotalMinor            Int                       @default(0)
-  taxTotalMinor            Int                       @default(0)
-  grandTotalMinor          Int                       @default(0)
-  outstandingMinor         Int                       @default(0)
+  currencyCode             String                      @default("NGN")
+  subtotalMinor            Int                         @default(0)
+  taxTotalMinor            Int                         @default(0)
+  grandTotalMinor          Int                         @default(0)
+  outstandingMinor         Int                         @default(0)
   postedAt                 DateTime?
   lines                    SupplierBillLine[]
-  createdAt                DateTime                  @default(now())
-  updatedAt                DateTime                  @updatedAt
+  paymentAllocations       SupplierPaymentAllocation[]
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
 
   @@unique([tenantId, reference])
   @@unique([tenantId, purchaseReceiptId])
@@ -1096,6 +1115,47 @@ model SupplierBillLine {
   @@index([tenantId, purchaseOrderLineId])
   @@index([tenantId, purchaseReceiptLineId])
   @@index([tenantId, productId])
+}
+
+model SupplierPayment {
+  id             String                      @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference      String
+  supplierId     String
+  supplier       Partner                     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  bankAccountId  String?
+  bankAccount    BankAccount?                @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  paymentDate    DateTime                    @default(now())
+  method         SupplierPaymentMethod       @default(BANK_TRANSFER)
+  status         SupplierPaymentStatus       @default(RECORDED)
+  currencyCode   String                      @default("NGN")
+  amountMinor    Int
+  unappliedMinor Int                         @default(0)
+  note           String?
+  allocations    SupplierPaymentAllocation[]
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, supplierId, paymentDate])
+  @@index([tenantId, bankAccountId, paymentDate])
+  @@index([tenantId, status, paymentDate])
+}
+
+model SupplierPaymentAllocation {
+  id                String          @id @default(uuid())
+  tenantId          String
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplierPaymentId String
+  supplierPayment   SupplierPayment @relation(fields: [supplierPaymentId], references: [id], onDelete: Cascade)
+  supplierBillId    String
+  supplierBill      SupplierBill    @relation(fields: [supplierBillId], references: [id], onDelete: Restrict)
+  amountMinor       Int
+  createdAt         DateTime        @default(now())
+
+  @@index([tenantId, supplierPaymentId])
+  @@index([tenantId, supplierBillId])
 }
 
 model Dispatch {

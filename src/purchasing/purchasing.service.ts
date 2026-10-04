@@ -7,6 +7,8 @@ import {
   PurchaseOrderStatus,
   PurchaseReceiptStatus,
   SupplierBillStatus,
+  SupplierBillPaymentStatus,
+  SupplierPaymentMethod,
   StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -19,6 +21,7 @@ import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
+import { RecordSupplierPaymentDto } from './dto/record-supplier-payment.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 
 type PurchaseOrderLineInput = CreatePurchaseOrderLineDto;
@@ -73,6 +76,27 @@ export class PurchasingService {
     }
 
     return bill;
+  }
+
+  listSupplierPayments(context: TenantContext) {
+    return this.prisma.supplierPayment.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.supplierPaymentInclude(),
+      orderBy: { paymentDate: 'desc' },
+    });
+  }
+
+  async getSupplierPayment(context: TenantContext, paymentId: string) {
+    const payment = await this.prisma.supplierPayment.findFirst({
+      where: { id: paymentId, tenantId: context.tenantId },
+      include: this.supplierPaymentInclude(),
+    });
+
+    if (!payment) {
+      throw new NotFoundException('Supplier payment not found for this tenant.');
+    }
+
+    return payment;
   }
 
   async postSupplierBill(context: TenantContext, billId: string, dto: PostSupplierBillDto) {
@@ -139,6 +163,128 @@ export class PurchasingService {
         });
 
         return postedBill;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async recordSupplierPayment(
+    context: TenantContext,
+    billId: string,
+    dto: RecordSupplierPaymentDto,
+  ) {
+    const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const bill = await tx.supplierBill.findFirst({
+          where: { id: billId, tenantId: context.tenantId },
+        });
+
+        if (!bill) {
+          throw new NotFoundException('Supplier bill not found for this tenant.');
+        }
+
+        if (bill.status !== SupplierBillStatus.POSTED) {
+          throw new BadRequestException('Only posted supplier bills can be paid.');
+        }
+
+        if (bill.outstandingMinor <= 0) {
+          throw new BadRequestException('Supplier bill has no outstanding balance.');
+        }
+
+        if (dto.amountMinor > bill.outstandingMinor) {
+          throw new BadRequestException('Supplier payment cannot exceed outstanding bill balance.');
+        }
+
+        if (paymentDate < bill.billDate) {
+          throw new BadRequestException('Payment date cannot be before bill date.');
+        }
+
+        if (dto.bankAccountId) {
+          const bankAccount = await tx.bankAccount.findFirst({
+            where: { id: dto.bankAccountId, tenantId: context.tenantId, isActive: true },
+          });
+
+          if (!bankAccount) {
+            throw new NotFoundException('Bank account not found for this tenant.');
+          }
+        }
+
+        const reference = dto.reference.toUpperCase();
+        const duplicateReference = await tx.supplierPayment.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Supplier payment reference already exists for this tenant.');
+        }
+
+        const nextOutstandingMinor = bill.outstandingMinor - dto.amountMinor;
+        const nextPaymentStatus =
+          nextOutstandingMinor === 0
+            ? SupplierBillPaymentStatus.PAID
+            : SupplierBillPaymentStatus.PARTIALLY_PAID;
+
+        const payment = await tx.supplierPayment.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            supplierId: bill.supplierId,
+            bankAccountId: dto.bankAccountId,
+            paymentDate,
+            method: dto.method ?? SupplierPaymentMethod.BANK_TRANSFER,
+            currencyCode: bill.currencyCode,
+            amountMinor: dto.amountMinor,
+            unappliedMinor: 0,
+            note: dto.note,
+            allocations: {
+              create: {
+                tenantId: context.tenantId,
+                supplierBillId: bill.id,
+                amountMinor: dto.amountMinor,
+              },
+            },
+          },
+          include: this.supplierPaymentInclude(),
+        });
+
+        const billUpdate = await tx.supplierBill.updateMany({
+          where: {
+            id: bill.id,
+            tenantId: context.tenantId,
+            outstandingMinor: bill.outstandingMinor,
+          },
+          data: {
+            outstandingMinor: nextOutstandingMinor,
+            paymentStatus: nextPaymentStatus,
+          },
+        });
+
+        if (billUpdate.count !== 1) {
+          throw new BadRequestException('Supplier bill balance changed while recording payment. Please retry.');
+        }
+
+        const updatedBill = await tx.supplierBill.findFirstOrThrow({
+          where: { id: bill.id, tenantId: context.tenantId },
+          include: this.supplierBillInclude(),
+        });
+
+        await this.recordSupplierBillAudit(tx, context, bill.id, 'SUPPLIER_PAYMENT_RECORDED', {
+          supplierBillReference: bill.reference,
+          paymentId: payment.id,
+          paymentReference: payment.reference,
+          amountMinor: dto.amountMinor,
+          outstandingMinor: updatedBill.outstandingMinor,
+          ledgerPostingDeferred: true,
+        });
+
+        return { supplierBill: updatedBill, payment };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -840,12 +986,25 @@ export class PurchasingService {
       supplier: true,
       purchaseOrder: { include: { branch: true, warehouse: true } },
       purchaseReceipt: { include: { warehouse: true } },
+      paymentAllocations: { include: { supplierPayment: true } },
       lines: {
         include: {
           product: true,
           taxCode: true,
           purchaseOrderLine: true,
           purchaseReceiptLine: true,
+        },
+      },
+    };
+  }
+
+  private supplierPaymentInclude() {
+    return {
+      supplier: true,
+      bankAccount: true,
+      allocations: {
+        include: {
+          supplierBill: true,
         },
       },
     };

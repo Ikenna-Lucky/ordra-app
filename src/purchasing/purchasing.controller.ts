@@ -8,6 +8,7 @@ import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
+import { RecordSupplierPaymentDto } from './dto/record-supplier-payment.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 import { PurchasingService } from './purchasing.service';
 
@@ -40,6 +41,18 @@ export class PurchasingController {
     return this.purchasing.getSupplierBill(tenantContextFromRequest(request), billId);
   }
 
+  @Get('payments')
+  @RequirePermission('purchasing.orders.read')
+  listSupplierPayments(@Req() request: Request) {
+    return this.purchasing.listSupplierPayments(tenantContextFromRequest(request));
+  }
+
+  @Get('payments/:paymentId')
+  @RequirePermission('purchasing.orders.read')
+  getSupplierPayment(@Req() request: Request, @Param('paymentId') paymentId: string) {
+    return this.purchasing.getSupplierPayment(tenantContextFromRequest(request), paymentId);
+  }
+
   @Post('supplier-bills/:billId/post')
   @RequirePermission('finance.ledger.manage')
   postSupplierBill(
@@ -48,6 +61,20 @@ export class PurchasingController {
     @Body() dto: PostSupplierBillDto,
   ) {
     return this.purchasing.postSupplierBill(tenantContextFromRequest(request), billId, dto);
+  }
+
+  @Post('supplier-bills/:billId/payments')
+  @RequirePermission('finance.ledger.manage')
+  recordSupplierPayment(
+    @Req() request: Request,
+    @Param('billId') billId: string,
+    @Body() dto: RecordSupplierPaymentDto,
+  ) {
+    return this.purchasing.recordSupplierPayment(
+      tenantContextFromRequest(request),
+      billId,
+      dto,
+    );
   }
 
   @Post('orders')
