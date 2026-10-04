@@ -5,6 +5,7 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
+import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 import { PurchasingService } from './purchasing.service';
@@ -24,6 +25,18 @@ export class PurchasingController {
   @RequirePermission('purchasing.orders.read')
   getOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.purchasing.getOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Get('supplier-bills')
+  @RequirePermission('purchasing.orders.read')
+  listSupplierBills(@Req() request: Request) {
+    return this.purchasing.listSupplierBills(tenantContextFromRequest(request));
+  }
+
+  @Get('supplier-bills/:billId')
+  @RequirePermission('purchasing.orders.read')
+  getSupplierBill(@Req() request: Request, @Param('billId') billId: string) {
+    return this.purchasing.getSupplierBill(tenantContextFromRequest(request), billId);
   }
 
   @Post('orders')
@@ -92,5 +105,19 @@ export class PurchasingController {
     @Body() dto: ReceivePurchaseOrderDto,
   ) {
     return this.purchasing.receiveOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('receipts/:receiptId/bill')
+  @RequirePermission('finance.ledger.manage')
+  generateSupplierBillFromReceipt(
+    @Req() request: Request,
+    @Param('receiptId') receiptId: string,
+    @Body() dto: GenerateSupplierBillDto,
+  ) {
+    return this.purchasing.generateSupplierBillFromReceipt(
+      tenantContextFromRequest(request),
+      receiptId,
+      dto,
+    );
   }
 }

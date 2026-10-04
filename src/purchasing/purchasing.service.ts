@@ -5,6 +5,7 @@ import {
   PurchaseOrderApprovalDecision,
   PurchaseOrderApprovalStatus,
   PurchaseOrderStatus,
+  PurchaseReceiptStatus,
   StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -14,10 +15,16 @@ import {
   CreatePurchaseOrderLineDto,
 } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
+import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 
 type PurchaseOrderLineInput = CreatePurchaseOrderLineDto;
+type SupplierBillLineDraft = Prisma.SupplierBillLineUncheckedCreateWithoutSupplierBillInput & {
+  lineSubtotalMinor: number;
+  taxTotalMinor: number;
+  lineTotalMinor: number;
+};
 const DECIMAL_ZERO = new Prisma.Decimal(0);
 
 @Injectable()
@@ -43,6 +50,27 @@ export class PurchasingService {
     }
 
     return order;
+  }
+
+  listSupplierBills(context: TenantContext) {
+    return this.prisma.supplierBill.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.supplierBillInclude(),
+      orderBy: { billDate: 'desc' },
+    });
+  }
+
+  async getSupplierBill(context: TenantContext, billId: string) {
+    const bill = await this.prisma.supplierBill.findFirst({
+      where: { id: billId, tenantId: context.tenantId },
+      include: this.supplierBillInclude(),
+    });
+
+    if (!bill) {
+      throw new NotFoundException('Supplier bill not found for this tenant.');
+    }
+
+    return bill;
   }
 
   async createOrder(context: TenantContext, dto: CreatePurchaseOrderDto) {
@@ -425,6 +453,151 @@ export class PurchasingService {
     );
   }
 
+  async generateSupplierBillFromReceipt(
+    context: TenantContext,
+    receiptId: string,
+    dto: GenerateSupplierBillDto,
+  ) {
+    const reference = dto.reference.toUpperCase();
+    const billDate = dto.billDate ? new Date(dto.billDate) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const receipt = await tx.purchaseReceipt.findFirst({
+          where: { id: receiptId, tenantId: context.tenantId },
+          include: {
+            purchaseOrder: { include: { supplier: true } },
+            lines: { include: { product: true, purchaseOrderLine: true } },
+          },
+        });
+
+        if (!receipt) {
+          throw new NotFoundException('Purchase receipt not found for this tenant.');
+        }
+
+        if (receipt.status !== PurchaseReceiptStatus.POSTED) {
+          throw new BadRequestException('Only posted purchase receipts can be billed.');
+        }
+
+        const duplicateReceiptBill = await tx.supplierBill.findUnique({
+          where: {
+            tenantId_purchaseReceiptId: {
+              tenantId: context.tenantId,
+              purchaseReceiptId: receipt.id,
+            },
+          },
+        });
+
+        if (duplicateReceiptBill) {
+          throw new BadRequestException('This purchase receipt already has a supplier bill.');
+        }
+
+        const duplicateReference = await tx.supplierBill.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Supplier bill reference already exists for this tenant.');
+        }
+
+        const dueDate = dto.dueDate
+          ? new Date(dto.dueDate)
+          : this.addDays(billDate, receipt.purchaseOrder.supplier.paymentTermsDays);
+        this.assertBillDateOrder(billDate, dueDate);
+
+        const lineDrafts: SupplierBillLineDraft[] = [];
+
+        for (const receiptLine of receipt.lines) {
+          const billQty = receiptLine.quantity.minus(receiptLine.billedQty);
+          if (billQty.lte(0)) {
+            continue;
+          }
+
+          const orderLine = receiptLine.purchaseOrderLine;
+          if (orderLine.baseQty.lte(0)) {
+            throw new BadRequestException('Purchase order line quantity must be greater than zero.');
+          }
+
+          const lineSubtotalMinor = this.prorateMinorAmount(
+            orderLine.lineSubtotalMinor,
+            billQty,
+            orderLine.baseQty,
+          );
+          const taxTotalMinor = this.prorateMinorAmount(
+            orderLine.taxTotalMinor,
+            billQty,
+            orderLine.baseQty,
+          );
+
+          lineDrafts.push({
+            tenantId: context.tenantId,
+            purchaseOrderLineId: orderLine.id,
+            purchaseReceiptLineId: receiptLine.id,
+            productId: receiptLine.productId,
+            descriptionSnapshot: orderLine.descriptionSnapshot,
+            quantity: billQty,
+            unitCostMinor: orderLine.unitCostMinor,
+            taxCodeId: orderLine.taxCodeId,
+            lineSubtotalMinor,
+            taxTotalMinor,
+            lineTotalMinor: lineSubtotalMinor + taxTotalMinor,
+          });
+
+          await tx.purchaseReceiptLine.update({
+            where: { id: receiptLine.id },
+            data: { billedQty: receiptLine.billedQty.plus(billQty) },
+          });
+        }
+
+        if (lineDrafts.length === 0) {
+          throw new BadRequestException('There are no unbilled receipt quantities to bill.');
+        }
+
+        const totals = this.calculateTotals(lineDrafts);
+        if (totals.grandTotalMinor <= 0) {
+          throw new BadRequestException('Supplier bill total must be greater than zero.');
+        }
+
+        const bill = await tx.supplierBill.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            supplierInvoiceReference: dto.supplierInvoiceReference,
+            supplierId: receipt.purchaseOrder.supplierId,
+            purchaseOrderId: receipt.purchaseOrderId,
+            purchaseReceiptId: receipt.id,
+            billDate,
+            dueDate,
+            currencyCode: receipt.purchaseOrder.currencyCode,
+            subtotalMinor: totals.subtotalMinor,
+            taxTotalMinor: totals.taxTotalMinor,
+            grandTotalMinor: totals.grandTotalMinor,
+            outstandingMinor: totals.grandTotalMinor,
+            lines: { create: lineDrafts },
+          },
+          include: this.supplierBillInclude(),
+        });
+
+        await this.recordSupplierBillAudit(tx, context, bill.id, 'SUPPLIER_BILL_GENERATED_FROM_RECEIPT', {
+          reference: bill.reference,
+          purchaseReceiptId: receipt.id,
+          purchaseReceiptReference: receipt.reference,
+          purchaseOrderId: receipt.purchaseOrderId,
+          supplierId: receipt.purchaseOrder.supplierId,
+          grandTotalMinor: bill.grandTotalMinor,
+        });
+
+        return bill;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
   private async decideOrder(
     context: TenantContext,
     orderId: string,
@@ -581,12 +754,28 @@ export class PurchasingService {
       createdByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true, unit: true, taxCode: true } },
       receipts: {
-        include: { lines: { include: { product: true } } },
+        include: { supplierBill: true, lines: { include: { product: true } } },
         orderBy: { receivedAt: 'desc' as const },
       },
       approvalEvents: {
         include: { decidedByUser: { select: { id: true, email: true, displayName: true } } },
         orderBy: { createdAt: 'desc' as const },
+      },
+    };
+  }
+
+  private supplierBillInclude() {
+    return {
+      supplier: true,
+      purchaseOrder: { include: { branch: true, warehouse: true } },
+      purchaseReceipt: { include: { warehouse: true } },
+      lines: {
+        include: {
+          product: true,
+          taxCode: true,
+          purchaseOrderLine: true,
+          purchaseReceiptLine: true,
+        },
       },
     };
   }
@@ -604,6 +793,25 @@ export class PurchasingService {
         userId: context.userId,
         action,
         entityType: 'PurchaseOrder',
+        entityId,
+        metadata,
+      },
+    });
+  }
+
+  private async recordSupplierBillAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    entityId: string,
+    action: string,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    await tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action,
+        entityType: 'SupplierBill',
         entityId,
         metadata,
       },
@@ -700,9 +908,25 @@ export class PurchasingService {
     }
   }
 
+  private prorateMinorAmount(amountMinor: number, quantity: Prisma.Decimal, totalQuantity: Prisma.Decimal) {
+    return Math.round(amountMinor * quantity.div(totalQuantity).toNumber());
+  }
+
+  private addDays(date: Date, days: number) {
+    const next = new Date(date);
+    next.setDate(next.getDate() + days);
+    return next;
+  }
+
   private assertDateOrder(startDate: Date, endDate?: Date) {
     if (endDate && endDate < startDate) {
       throw new BadRequestException('Expected date cannot be before order date.');
+    }
+  }
+
+  private assertBillDateOrder(billDate: Date, dueDate: Date) {
+    if (dueDate < billDate) {
+      throw new BadRequestException('Due date cannot be before bill date.');
     }
   }
 }

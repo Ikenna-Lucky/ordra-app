@@ -157,6 +157,20 @@ enum PurchaseReceiptStatus {
   CANCELLED
 }
 
+enum SupplierBillStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+  REVERSED
+}
+
+enum SupplierBillPaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  OVERPAID
+}
+
 enum DispatchStatus {
   POSTED
   CANCELLED
@@ -229,72 +243,74 @@ enum ReturnStatus {
 }
 
 model Tenant {
-  id              String           @id @default(uuid())
-  name            String
-  slug            String           @unique
-  status          TenantStatus     @default(ACTIVE)
-  countryCode     String           @default("NG")
-  baseCurrency    String           @default("NGN")
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  branches        Branch[]
-  warehouses      Warehouse[]
-  memberships     Membership[]
-  roles           Role[]
-  productCategories ProductCategory[]
-  unitsOfMeasure  UnitOfMeasure[]
-  products        Product[]
-  productUnitConversions ProductUnitConversion[]
-  partners        Partner[]
-  chartAccounts   ChartAccount[]
-  taxCodes        TaxCode[]
-  bankAccounts    BankAccount[]
-  priceLists      PriceList[]
-  priceListItems  PriceListItem[]
-  stockBalances   StockBalance[]
-  stockMovements  StockMovement[]
-  stockReservations StockReservation[]
-  stockTransfers  StockTransfer[]
-  stockTransferLines StockTransferLine[]
-  stockCounts     StockCount[]
-  stockCountLines StockCountLine[]
-  salesOrders     SalesOrder[]
-  salesOrderLines SalesOrderLine[]
-  salesOrderApprovalEvents SalesOrderApprovalEvent[]
-  purchaseOrders  PurchaseOrder[]
-  purchaseOrderLines PurchaseOrderLine[]
+  id                          String                       @id @default(uuid())
+  name                        String
+  slug                        String                       @unique
+  status                      TenantStatus                 @default(ACTIVE)
+  countryCode                 String                       @default("NG")
+  baseCurrency                String                       @default("NGN")
+  createdAt                   DateTime                     @default(now())
+  updatedAt                   DateTime                     @updatedAt
+  branches                    Branch[]
+  warehouses                  Warehouse[]
+  memberships                 Membership[]
+  roles                       Role[]
+  productCategories           ProductCategory[]
+  unitsOfMeasure              UnitOfMeasure[]
+  products                    Product[]
+  productUnitConversions      ProductUnitConversion[]
+  partners                    Partner[]
+  chartAccounts               ChartAccount[]
+  taxCodes                    TaxCode[]
+  bankAccounts                BankAccount[]
+  priceLists                  PriceList[]
+  priceListItems              PriceListItem[]
+  stockBalances               StockBalance[]
+  stockMovements              StockMovement[]
+  stockReservations           StockReservation[]
+  stockTransfers              StockTransfer[]
+  stockTransferLines          StockTransferLine[]
+  stockCounts                 StockCount[]
+  stockCountLines             StockCountLine[]
+  salesOrders                 SalesOrder[]
+  salesOrderLines             SalesOrderLine[]
+  salesOrderApprovalEvents    SalesOrderApprovalEvent[]
+  purchaseOrders              PurchaseOrder[]
+  purchaseOrderLines          PurchaseOrderLine[]
   purchaseOrderApprovalEvents PurchaseOrderApprovalEvent[]
-  purchaseReceipts PurchaseReceipt[]
-  purchaseReceiptLines PurchaseReceiptLine[]
-  dispatches      Dispatch[]
-  dispatchLines   DispatchLine[]
-  invoices        Invoice[]
-  invoiceLines    InvoiceLine[]
-  creditNotes     CreditNote[]
-  creditNoteLines CreditNoteLine[]
-  customerPayments CustomerPayment[]
-  customerPaymentAllocations CustomerPaymentAllocation[]
-  returns         Return[]
-  returnLines     ReturnLine[]
-  auditEvents     AuditEvent[]
-  idempotencyKeys IdempotencyKey[]
-  sessions        Session[]
+  purchaseReceipts            PurchaseReceipt[]
+  purchaseReceiptLines        PurchaseReceiptLine[]
+  supplierBills               SupplierBill[]
+  supplierBillLines           SupplierBillLine[]
+  dispatches                  Dispatch[]
+  dispatchLines               DispatchLine[]
+  invoices                    Invoice[]
+  invoiceLines                InvoiceLine[]
+  creditNotes                 CreditNote[]
+  creditNoteLines             CreditNoteLine[]
+  customerPayments            CustomerPayment[]
+  customerPaymentAllocations  CustomerPaymentAllocation[]
+  returns                     Return[]
+  returnLines                 ReturnLine[]
+  auditEvents                 AuditEvent[]
+  idempotencyKeys             IdempotencyKey[]
+  sessions                    Session[]
 
   @@index([status])
 }
 
 model Branch {
-  id        String      @id @default(uuid())
-  tenantId  String
-  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  name      String
-  code      String
-  isActive  Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
-  warehouses Warehouse[]
-  salesOrders SalesOrder[]
-  purchaseOrders PurchaseOrder[]
+  id               String                  @id @default(uuid())
+  tenantId         String
+  tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name             String
+  code             String
+  isActive         Boolean                 @default(true)
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  warehouses       Warehouse[]
+  salesOrders      SalesOrder[]
+  purchaseOrders   PurchaseOrder[]
   membershipScopes MembershipBranchScope[]
 
   @@unique([tenantId, code])
@@ -302,69 +318,69 @@ model Branch {
 }
 
 model Warehouse {
-  id        String   @id @default(uuid())
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  branchId  String?
-  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  name      String
-  code      String
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  membershipScopes MembershipWarehouseScope[]
-  stockBalances StockBalance[]
-  stockMovements StockMovement[]
-  stockReservations StockReservation[]
-  sourceStockTransfers StockTransfer[] @relation("SourceWarehouseTransfers")
-  destinationStockTransfers StockTransfer[] @relation("DestinationWarehouseTransfers")
-  stockCounts StockCount[]
-  salesOrders SalesOrder[]
-  purchaseOrders PurchaseOrder[]
-  purchaseReceipts PurchaseReceipt[]
-  dispatches Dispatch[]
+  id                        String                     @id @default(uuid())
+  tenantId                  String
+  tenant                    Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  branchId                  String?
+  branch                    Branch?                    @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  name                      String
+  code                      String
+  isActive                  Boolean                    @default(true)
+  createdAt                 DateTime                   @default(now())
+  updatedAt                 DateTime                   @updatedAt
+  membershipScopes          MembershipWarehouseScope[]
+  stockBalances             StockBalance[]
+  stockMovements            StockMovement[]
+  stockReservations         StockReservation[]
+  sourceStockTransfers      StockTransfer[]            @relation("SourceWarehouseTransfers")
+  destinationStockTransfers StockTransfer[]            @relation("DestinationWarehouseTransfers")
+  stockCounts               StockCount[]
+  salesOrders               SalesOrder[]
+  purchaseOrders            PurchaseOrder[]
+  purchaseReceipts          PurchaseReceipt[]
+  dispatches                Dispatch[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
 }
 
 model User {
-  id            String       @id @default(uuid())
-  email         String       @unique
-  displayName   String
-  passwordHash  String?
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  memberships   Membership[]
-  auditEvents   AuditEvent[]
-  sessions      Session[]
-  stockMovements StockMovement[]
-  stockReservations StockReservation[]
-  requestedStockTransfers StockTransfer[] @relation("RequestedStockTransfers")
-  countedStockCounts StockCount[] @relation("CountedStockCounts")
-  postedStockCounts StockCount[] @relation("PostedStockCounts")
-  createdSalesOrders SalesOrder[] @relation("CreatedSalesOrders")
-  createdPurchaseOrders PurchaseOrder[] @relation("CreatedPurchaseOrders")
-  salesOrderApprovalEvents SalesOrderApprovalEvent[]
+  id                          String                       @id @default(uuid())
+  email                       String                       @unique
+  displayName                 String
+  passwordHash                String?
+  createdAt                   DateTime                     @default(now())
+  updatedAt                   DateTime                     @updatedAt
+  memberships                 Membership[]
+  auditEvents                 AuditEvent[]
+  sessions                    Session[]
+  stockMovements              StockMovement[]
+  stockReservations           StockReservation[]
+  requestedStockTransfers     StockTransfer[]              @relation("RequestedStockTransfers")
+  countedStockCounts          StockCount[]                 @relation("CountedStockCounts")
+  postedStockCounts           StockCount[]                 @relation("PostedStockCounts")
+  createdSalesOrders          SalesOrder[]                 @relation("CreatedSalesOrders")
+  createdPurchaseOrders       PurchaseOrder[]              @relation("CreatedPurchaseOrders")
+  salesOrderApprovalEvents    SalesOrderApprovalEvent[]
   purchaseOrderApprovalEvents PurchaseOrderApprovalEvent[]
-  postedPurchaseReceipts PurchaseReceipt[] @relation("PostedPurchaseReceipts")
-  postedDispatches Dispatch[] @relation("PostedDispatches")
-  approvedReturns Return[] @relation("ApprovedReturns")
+  postedPurchaseReceipts      PurchaseReceipt[]            @relation("PostedPurchaseReceipts")
+  postedDispatches            Dispatch[]                   @relation("PostedDispatches")
+  approvedReturns             Return[]                     @relation("ApprovedReturns")
 }
 
 model Membership {
-  id        String           @id @default(uuid())
-  tenantId  String
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  userId    String
-  user      User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  status    MembershipStatus @default(INVITED)
-  roles     MembershipRole[]
+  id              String                     @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId          String
+  user            User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  status          MembershipStatus           @default(INVITED)
+  roles           MembershipRole[]
   branchScopes    MembershipBranchScope[]
   warehouseScopes MembershipWarehouseScope[]
-  sessions Session[]
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  sessions        Session[]
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
 
   @@unique([tenantId, userId])
   @@index([tenantId, status])
@@ -478,57 +494,58 @@ model ProductCategory {
 }
 
 model UnitOfMeasure {
-  id            String    @id @default(uuid())
-  tenantId      String
-  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code          String
-  name          String
-  baseDimension String    @default("count")
-  isActive      Boolean   @default(true)
-  products      Product[]
-  conversionsFrom ProductUnitConversion[] @relation("ConversionFromUnit")
-  conversionsTo   ProductUnitConversion[] @relation("ConversionToUnit")
-  salesOrderLines SalesOrderLine[]
+  id                 String                  @id @default(uuid())
+  tenantId           String
+  tenant             Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code               String
+  name               String
+  baseDimension      String                  @default("count")
+  isActive           Boolean                 @default(true)
+  products           Product[]
+  conversionsFrom    ProductUnitConversion[] @relation("ConversionFromUnit")
+  conversionsTo      ProductUnitConversion[] @relation("ConversionToUnit")
+  salesOrderLines    SalesOrderLine[]
   purchaseOrderLines PurchaseOrderLine[]
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
 
   @@unique([tenantId, code])
   @@index([tenantId, isActive])
 }
 
 model Product {
-  id                String        @id @default(uuid())
-  tenantId          String
-  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  sku               String
-  name              String
-  categoryId        String?
-  category          ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  baseUnitId        String
-  baseUnit          UnitOfMeasure @relation(fields: [baseUnitId], references: [id], onDelete: Restrict)
-  productType       ProductType   @default(STOCKED)
-  sellingPriceMinor Int?
-  currencyCode      String        @default("NGN")
-  reorderLevel      Decimal       @default(0) @db.Decimal(18, 6)
-  costingMethod     CostingMethod @default(MOVING_WEIGHTED_AVERAGE)
-  isActive          Boolean       @default(true)
-  conversions       ProductUnitConversion[]
-  priceListItems    PriceListItem[]
-  stockBalances     StockBalance[]
-  stockMovements    StockMovement[]
-  stockReservations StockReservation[]
-  stockTransferLines StockTransferLine[]
-  stockCountLines StockCountLine[]
-  salesOrderLines SalesOrderLine[]
-  purchaseOrderLines PurchaseOrderLine[]
+  id                   String                  @id @default(uuid())
+  tenantId             String
+  tenant               Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sku                  String
+  name                 String
+  categoryId           String?
+  category             ProductCategory?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  baseUnitId           String
+  baseUnit             UnitOfMeasure           @relation(fields: [baseUnitId], references: [id], onDelete: Restrict)
+  productType          ProductType             @default(STOCKED)
+  sellingPriceMinor    Int?
+  currencyCode         String                  @default("NGN")
+  reorderLevel         Decimal                 @default(0) @db.Decimal(18, 6)
+  costingMethod        CostingMethod           @default(MOVING_WEIGHTED_AVERAGE)
+  isActive             Boolean                 @default(true)
+  conversions          ProductUnitConversion[]
+  priceListItems       PriceListItem[]
+  stockBalances        StockBalance[]
+  stockMovements       StockMovement[]
+  stockReservations    StockReservation[]
+  stockTransferLines   StockTransferLine[]
+  stockCountLines      StockCountLine[]
+  salesOrderLines      SalesOrderLine[]
+  purchaseOrderLines   PurchaseOrderLine[]
   purchaseReceiptLines PurchaseReceiptLine[]
-  dispatchLines DispatchLine[]
-  invoiceLines InvoiceLine[]
-  creditNoteLines CreditNoteLine[]
-  returnLines ReturnLine[]
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  supplierBillLines    SupplierBillLine[]
+  dispatchLines        DispatchLine[]
+  invoiceLines         InvoiceLine[]
+  creditNoteLines      CreditNoteLine[]
+  returnLines          ReturnLine[]
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
 
   @@unique([tenantId, sku])
   @@index([tenantId, isActive])
@@ -554,30 +571,31 @@ model ProductUnitConversion {
 }
 
 model Partner {
-  id             String      @id @default(uuid())
-  tenantId       String
-  tenant         Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  partnerType    PartnerType
-  name           String
-  code           String?
-  email          String?
-  phone          String?
-  taxIdentifier  String?
-  addressLine1   String?
-  city           String?
-  state          String?
-  countryCode    String      @default("NG")
-  currencyCode   String      @default("NGN")
-  paymentTermsDays Int       @default(0)
-  isActive       Boolean     @default(true)
-  salesOrders    SalesOrder[]
-  purchaseOrders PurchaseOrder[]
-  invoices       Invoice[]
-  creditNotes    CreditNote[]
+  id               String            @id @default(uuid())
+  tenantId         String
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  partnerType      PartnerType
+  name             String
+  code             String?
+  email            String?
+  phone            String?
+  taxIdentifier    String?
+  addressLine1     String?
+  city             String?
+  state            String?
+  countryCode      String            @default("NG")
+  currencyCode     String            @default("NGN")
+  paymentTermsDays Int               @default(0)
+  isActive         Boolean           @default(true)
+  salesOrders      SalesOrder[]
+  purchaseOrders   PurchaseOrder[]
+  supplierBills    SupplierBill[]
+  invoices         Invoice[]
+  creditNotes      CreditNote[]
   customerPayments CustomerPayment[]
-  returns        Return[]
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  returns          Return[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@unique([tenantId, code])
   @@index([tenantId, partnerType, isActive])
@@ -585,61 +603,62 @@ model Partner {
 }
 
 model ChartAccount {
-  id        String      @id @default(uuid())
-  tenantId  String
-  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code      String
-  name      String
-  accountType AccountType
-  parentId  String?
-  parent    ChartAccount? @relation("ChartAccountParent", fields: [parentId], references: [id], onDelete: Restrict)
-  children  ChartAccount[] @relation("ChartAccountParent")
+  id           String         @id @default(uuid())
+  tenantId     String
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code         String
+  name         String
+  accountType  AccountType
+  parentId     String?
+  parent       ChartAccount?  @relation("ChartAccountParent", fields: [parentId], references: [id], onDelete: Restrict)
+  children     ChartAccount[] @relation("ChartAccountParent")
   bankAccounts BankAccount[]
-  isPosting Boolean     @default(true)
-  isActive  Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  isPosting    Boolean        @default(true)
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
 
   @@unique([tenantId, code])
   @@index([tenantId, accountType, isActive])
 }
 
 model TaxCode {
-  id              String    @id @default(uuid())
-  tenantId        String
-  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  code            String
-  name            String
-  taxType         TaxType
-  rateBasisPoints Int?
-  effectiveFrom   DateTime
-  effectiveTo     DateTime?
-  isActive        Boolean   @default(true)
-  salesOrderLines SalesOrderLine[]
+  id                 String              @id @default(uuid())
+  tenantId           String
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code               String
+  name               String
+  taxType            TaxType
+  rateBasisPoints    Int?
+  effectiveFrom      DateTime
+  effectiveTo        DateTime?
+  isActive           Boolean             @default(true)
+  salesOrderLines    SalesOrderLine[]
   purchaseOrderLines PurchaseOrderLine[]
-  invoiceLines    InvoiceLine[]
-  creditNoteLines CreditNoteLine[]
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  supplierBillLines  SupplierBillLine[]
+  invoiceLines       InvoiceLine[]
+  creditNoteLines    CreditNoteLine[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
 
   @@unique([tenantId, code])
   @@index([tenantId, taxType, isActive])
 }
 
 model BankAccount {
-  id                  String   @id @default(uuid())
+  id                  String            @id @default(uuid())
   tenantId            String
-  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   name                String
   bankName            String?
   accountNumberMasked String?
-  currencyCode        String   @default("NGN")
+  currencyCode        String            @default("NGN")
   ledgerAccountId     String?
-  ledgerAccount       ChartAccount? @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
-  isActive            Boolean  @default(true)
+  ledgerAccount       ChartAccount?     @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
+  isActive            Boolean           @default(true)
   customerPayments    CustomerPayment[]
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
 
   @@unique([tenantId, name])
   @@index([tenantId, isActive])
@@ -681,21 +700,21 @@ model PriceListItem {
 }
 
 model StockBalance {
-  id                   String   @id @default(uuid())
+  id                   String    @id @default(uuid())
   tenantId             String
-  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant               Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   productId            String
-  product              Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product              Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
   warehouseId          String
   warehouse            Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  onHandQty            Decimal  @default(0) @db.Decimal(18, 6)
-  reservedQty          Decimal  @default(0) @db.Decimal(18, 6)
-  quarantinedQty       Decimal  @default(0) @db.Decimal(18, 6)
-  inTransitInQty       Decimal  @default(0) @db.Decimal(18, 6)
+  onHandQty            Decimal   @default(0) @db.Decimal(18, 6)
+  reservedQty          Decimal   @default(0) @db.Decimal(18, 6)
+  quarantinedQty       Decimal   @default(0) @db.Decimal(18, 6)
+  inTransitInQty       Decimal   @default(0) @db.Decimal(18, 6)
   weightedAvgCostMinor Int?
-  version              Int      @default(1)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@unique([tenantId, productId, warehouseId])
   @@index([tenantId, warehouseId])
@@ -703,23 +722,23 @@ model StockBalance {
 }
 
 model StockMovement {
-  id               String            @id @default(uuid())
-  tenantId         String
-  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  productId        String
-  product          Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  warehouseId      String
-  warehouse        Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  movementType     StockMovementType
-  quantityDelta    Decimal           @db.Decimal(18, 6)
-  costDeltaMinor   Int?
-  sourceType       String
-  sourceId         String?
-  reason           String?
-  postedAt         DateTime          @default(now())
-  postedByUserId   String?
-  postedByUser     User?             @relation(fields: [postedByUserId], references: [id], onDelete: SetNull)
-  createdAt        DateTime          @default(now())
+  id             String            @id @default(uuid())
+  tenantId       String
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  productId      String
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouseId    String
+  warehouse      Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  movementType   StockMovementType
+  quantityDelta  Decimal           @db.Decimal(18, 6)
+  costDeltaMinor Int?
+  sourceType     String
+  sourceId       String?
+  reason         String?
+  postedAt       DateTime          @default(now())
+  postedByUserId String?
+  postedByUser   User?             @relation(fields: [postedByUserId], references: [id], onDelete: SetNull)
+  createdAt      DateTime          @default(now())
 
   @@index([tenantId, productId, postedAt])
   @@index([tenantId, warehouseId, postedAt])
@@ -727,25 +746,25 @@ model StockMovement {
 }
 
 model StockReservation {
-  id             String                 @id @default(uuid())
-  tenantId       String
-  tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  productId      String
-  product        Product                @relation(fields: [productId], references: [id], onDelete: Restrict)
-  warehouseId    String
-  warehouse      Warehouse              @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  quantity       Decimal                @db.Decimal(18, 6)
-  releasedQty    Decimal                @default(0) @db.Decimal(18, 6)
-  consumedQty    Decimal                @default(0) @db.Decimal(18, 6)
-  status         StockReservationStatus @default(ACTIVE)
-  sourceType     String
-  sourceId       String?
-  sourceLineId   String?
+  id              String                 @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  productId       String
+  product         Product                @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouseId     String
+  warehouse       Warehouse              @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  quantity        Decimal                @db.Decimal(18, 6)
+  releasedQty     Decimal                @default(0) @db.Decimal(18, 6)
+  consumedQty     Decimal                @default(0) @db.Decimal(18, 6)
+  status          StockReservationStatus @default(ACTIVE)
+  sourceType      String
+  sourceId        String?
+  sourceLineId    String?
   createdByUserId String?
-  createdByUser User?                  @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
-  createdAt      DateTime               @default(now())
-  updatedAt      DateTime               @updatedAt
-  releasedAt     DateTime?
+  createdByUser   User?                  @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  releasedAt      DateTime?
 
   @@index([tenantId, productId, warehouseId, status])
   @@index([tenantId, sourceType, sourceId])
@@ -873,64 +892,65 @@ model SalesOrder {
 }
 
 model SalesOrderLine {
-  id                  String        @id @default(uuid())
+  id                  String         @id @default(uuid())
   tenantId            String
-  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   salesOrderId        String
-  salesOrder          SalesOrder    @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  salesOrder          SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   productId           String
-  product             Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product             Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
   descriptionSnapshot String
-  orderedQty          Decimal       @db.Decimal(18, 6)
+  orderedQty          Decimal        @db.Decimal(18, 6)
   unitId              String
-  unit                UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  baseQty             Decimal       @db.Decimal(18, 6)
+  unit                UnitOfMeasure  @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  baseQty             Decimal        @db.Decimal(18, 6)
   unitPriceMinor      Int
-  discountMinor       Int           @default(0)
+  discountMinor       Int            @default(0)
   taxCodeId           String?
-  taxCode             TaxCode?      @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  taxCode             TaxCode?       @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   lineSubtotalMinor   Int
-  taxTotalMinor       Int           @default(0)
+  taxTotalMinor       Int            @default(0)
   lineTotalMinor      Int
-  reservedQty         Decimal       @default(0) @db.Decimal(18, 6)
-  dispatchedQty       Decimal       @default(0) @db.Decimal(18, 6)
-  cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  reservedQty         Decimal        @default(0) @db.Decimal(18, 6)
+  dispatchedQty       Decimal        @default(0) @db.Decimal(18, 6)
+  cancelledQty        Decimal        @default(0) @db.Decimal(18, 6)
   dispatchLines       DispatchLine[]
   invoiceLines        InvoiceLine[]
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
 
   @@index([tenantId, salesOrderId])
   @@index([tenantId, productId])
 }
 
 model PurchaseOrder {
-  id             String                      @id @default(uuid())
-  tenantId       String
-  tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  reference      String
-  supplierId     String
-  supplier       Partner                     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  branchId       String
-  branch         Branch                      @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  warehouseId    String
-  warehouse      Warehouse                   @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  status         PurchaseOrderStatus         @default(DRAFT)
-  approvalStatus PurchaseOrderApprovalStatus @default(NOT_REQUIRED)
-  orderDate      DateTime                    @default(now())
-  expectedDate   DateTime?
-  currencyCode   String                      @default("NGN")
-  subtotalMinor  Int                         @default(0)
-  taxTotalMinor  Int                         @default(0)
-  grandTotalMinor Int                        @default(0)
+  id              String                       @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference       String
+  supplierId      String
+  supplier        Partner                      @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  branchId        String
+  branch          Branch                       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  warehouseId     String
+  warehouse       Warehouse                    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  status          PurchaseOrderStatus          @default(DRAFT)
+  approvalStatus  PurchaseOrderApprovalStatus  @default(NOT_REQUIRED)
+  orderDate       DateTime                     @default(now())
+  expectedDate    DateTime?
+  currencyCode    String                       @default("NGN")
+  subtotalMinor   Int                          @default(0)
+  taxTotalMinor   Int                          @default(0)
+  grandTotalMinor Int                          @default(0)
   createdByUserId String?
-  createdByUser  User?                       @relation("CreatedPurchaseOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  lines          PurchaseOrderLine[]
-  approvalEvents PurchaseOrderApprovalEvent[]
-  receipts       PurchaseReceipt[]
-  version        Int                         @default(1)
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  createdByUser   User?                        @relation("CreatedPurchaseOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lines           PurchaseOrderLine[]
+  approvalEvents  PurchaseOrderApprovalEvent[]
+  receipts        PurchaseReceipt[]
+  supplierBills   SupplierBill[]
+  version         Int                          @default(1)
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
 
   @@unique([tenantId, reference])
   @@index([tenantId, status, createdAt])
@@ -940,29 +960,30 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderLine {
-  id                  String        @id @default(uuid())
+  id                  String                @id @default(uuid())
   tenantId            String
-  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   purchaseOrderId     String
-  purchaseOrder       PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrder       PurchaseOrder         @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   productId           String
-  product             Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product             Product               @relation(fields: [productId], references: [id], onDelete: Restrict)
   descriptionSnapshot String
-  orderedQty          Decimal       @db.Decimal(18, 6)
+  orderedQty          Decimal               @db.Decimal(18, 6)
   unitId              String
-  unit                UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  baseQty             Decimal       @db.Decimal(18, 6)
+  unit                UnitOfMeasure         @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  baseQty             Decimal               @db.Decimal(18, 6)
   unitCostMinor       Int
   taxCodeId           String?
-  taxCode             TaxCode?      @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  taxCode             TaxCode?              @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   lineSubtotalMinor   Int
-  taxTotalMinor       Int           @default(0)
+  taxTotalMinor       Int                   @default(0)
   lineTotalMinor      Int
-  receivedQty         Decimal       @default(0) @db.Decimal(18, 6)
-  cancelledQty        Decimal       @default(0) @db.Decimal(18, 6)
+  receivedQty         Decimal               @default(0) @db.Decimal(18, 6)
+  cancelledQty        Decimal               @default(0) @db.Decimal(18, 6)
   receiptLines        PurchaseReceiptLine[]
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  supplierBillLines   SupplierBillLine[]
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
 
   @@index([tenantId, purchaseOrderId])
   @@index([tenantId, productId])
@@ -982,6 +1003,7 @@ model PurchaseReceipt {
   postedByUserId  String?
   postedByUser    User?                 @relation("PostedPurchaseReceipts", fields: [postedByUserId], references: [id], onDelete: SetNull)
   lines           PurchaseReceiptLine[]
+  supplierBill    SupplierBill?
   note            String?
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
@@ -993,21 +1015,86 @@ model PurchaseReceipt {
 }
 
 model PurchaseReceiptLine {
-  id                  String            @id @default(uuid())
+  id                  String             @id @default(uuid())
   tenantId            String
-  tenant              Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   purchaseReceiptId   String
-  purchaseReceipt     PurchaseReceipt   @relation(fields: [purchaseReceiptId], references: [id], onDelete: Cascade)
+  purchaseReceipt     PurchaseReceipt    @relation(fields: [purchaseReceiptId], references: [id], onDelete: Cascade)
   purchaseOrderLineId String
-  purchaseOrderLine   PurchaseOrderLine @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Restrict)
+  purchaseOrderLine   PurchaseOrderLine  @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Restrict)
   productId           String
-  product             Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  quantity            Decimal           @db.Decimal(18, 6)
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
+  product             Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity            Decimal            @db.Decimal(18, 6)
+  billedQty           Decimal            @default(0) @db.Decimal(18, 6)
+  supplierBillLines   SupplierBillLine[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   @@index([tenantId, purchaseReceiptId])
   @@index([tenantId, purchaseOrderLineId])
+  @@index([tenantId, productId])
+}
+
+model SupplierBill {
+  id                       String                    @id @default(uuid())
+  tenantId                 String
+  tenant                   Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference                String
+  supplierInvoiceReference String?
+  supplierId               String
+  supplier                 Partner                   @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrderId          String
+  purchaseOrder            PurchaseOrder             @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  purchaseReceiptId        String                    @unique
+  purchaseReceipt          PurchaseReceipt           @relation(fields: [purchaseReceiptId], references: [id], onDelete: Restrict)
+  status                   SupplierBillStatus        @default(DRAFT)
+  paymentStatus            SupplierBillPaymentStatus @default(UNPAID)
+  billDate                 DateTime                  @default(now())
+  dueDate                  DateTime
+  currencyCode             String                    @default("NGN")
+  subtotalMinor            Int                       @default(0)
+  taxTotalMinor            Int                       @default(0)
+  grandTotalMinor          Int                       @default(0)
+  outstandingMinor         Int                       @default(0)
+  postedAt                 DateTime?
+  lines                    SupplierBillLine[]
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+
+  @@unique([tenantId, reference])
+  @@unique([tenantId, purchaseReceiptId])
+  @@index([tenantId, supplierId, billDate])
+  @@index([tenantId, purchaseOrderId])
+  @@index([tenantId, status, billDate])
+  @@index([tenantId, paymentStatus, dueDate])
+}
+
+model SupplierBillLine {
+  id                    String              @id @default(uuid())
+  tenantId              String
+  tenant                Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplierBillId        String
+  supplierBill          SupplierBill        @relation(fields: [supplierBillId], references: [id], onDelete: Cascade)
+  purchaseOrderLineId   String
+  purchaseOrderLine     PurchaseOrderLine   @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Restrict)
+  purchaseReceiptLineId String
+  purchaseReceiptLine   PurchaseReceiptLine @relation(fields: [purchaseReceiptLineId], references: [id], onDelete: Restrict)
+  productId             String
+  product               Product             @relation(fields: [productId], references: [id], onDelete: Restrict)
+  descriptionSnapshot   String
+  quantity              Decimal             @db.Decimal(18, 6)
+  unitCostMinor         Int
+  taxCodeId             String?
+  taxCode               TaxCode?            @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  lineSubtotalMinor     Int
+  taxTotalMinor         Int                 @default(0)
+  lineTotalMinor        Int
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@index([tenantId, supplierBillId])
+  @@index([tenantId, purchaseOrderLineId])
+  @@index([tenantId, purchaseReceiptLineId])
   @@index([tenantId, productId])
 }
 
@@ -1056,32 +1143,32 @@ model DispatchLine {
 }
 
 model Invoice {
-  id                       String                   @id @default(uuid())
+  id                       String                      @id @default(uuid())
   tenantId                 String
-  tenant                   Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant                   Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   reference                String
   customerId               String
-  customer                 Partner                  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer                 Partner                     @relation(fields: [customerId], references: [id], onDelete: Restrict)
   salesOrderId             String
-  salesOrder               SalesOrder               @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  salesOrder               SalesOrder                  @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
   dispatchId               String
-  dispatch                 Dispatch                 @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
-  status                   InvoiceStatus            @default(DRAFT)
-  paymentStatus            InvoicePaymentStatus     @default(UNPAID)
-  externalValidationStatus ExternalValidationStatus @default(NOT_REQUIRED)
-  invoiceDate              DateTime                 @default(now())
+  dispatch                 Dispatch                    @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+  status                   InvoiceStatus               @default(DRAFT)
+  paymentStatus            InvoicePaymentStatus        @default(UNPAID)
+  externalValidationStatus ExternalValidationStatus    @default(NOT_REQUIRED)
+  invoiceDate              DateTime                    @default(now())
   dueDate                  DateTime
-  currencyCode             String                   @default("NGN")
-  subtotalMinor            Int                      @default(0)
-  taxTotalMinor            Int                      @default(0)
-  grandTotalMinor          Int                      @default(0)
-  outstandingMinor         Int                      @default(0)
+  currencyCode             String                      @default("NGN")
+  subtotalMinor            Int                         @default(0)
+  taxTotalMinor            Int                         @default(0)
+  grandTotalMinor          Int                         @default(0)
+  outstandingMinor         Int                         @default(0)
   postedAt                 DateTime?
   lines                    InvoiceLine[]
   creditNotes              CreditNote[]
   paymentAllocations       CustomerPaymentAllocation[]
-  createdAt                DateTime                 @default(now())
-  updatedAt                DateTime                 @updatedAt
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
 
   @@unique([tenantId, reference])
   @@unique([tenantId, dispatchId])
@@ -1090,28 +1177,28 @@ model Invoice {
 }
 
 model InvoiceLine {
-  id                  String         @id @default(uuid())
+  id                  String           @id @default(uuid())
   tenantId            String
-  tenant              Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   invoiceId           String
-  invoice             Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice             Invoice          @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   salesOrderLineId    String
-  salesOrderLine      SalesOrderLine @relation(fields: [salesOrderLineId], references: [id], onDelete: Restrict)
+  salesOrderLine      SalesOrderLine   @relation(fields: [salesOrderLineId], references: [id], onDelete: Restrict)
   dispatchLineId      String
-  dispatchLine        DispatchLine   @relation(fields: [dispatchLineId], references: [id], onDelete: Restrict)
+  dispatchLine        DispatchLine     @relation(fields: [dispatchLineId], references: [id], onDelete: Restrict)
   productId           String
-  product             Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  product             Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
   descriptionSnapshot String
-  quantity            Decimal        @db.Decimal(18, 6)
+  quantity            Decimal          @db.Decimal(18, 6)
   unitPriceMinor      Int
   taxCodeId           String?
-  taxCode             TaxCode?       @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  taxCode             TaxCode?         @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   lineSubtotalMinor   Int
-  taxTotalMinor       Int            @default(0)
+  taxTotalMinor       Int              @default(0)
   lineTotalMinor      Int
   creditNoteLines     CreditNoteLine[]
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
   @@index([tenantId, invoiceId])
   @@index([tenantId, salesOrderLineId])
@@ -1145,23 +1232,23 @@ model Return {
 }
 
 model ReturnLine {
-  id             String   @id @default(uuid())
-  tenantId       String
-  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  returnId       String
-  returnRecord   Return   @relation(fields: [returnId], references: [id], onDelete: Cascade)
-  productId      String
-  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-  sourceLineType String
-  sourceLineId   String
-  requestedQty   Decimal  @db.Decimal(18, 6)
-  receivedQty    Decimal  @default(0) @db.Decimal(18, 6)
-  restockedQty   Decimal  @default(0) @db.Decimal(18, 6)
-  writtenOffQty  Decimal  @default(0) @db.Decimal(18, 6)
-  creditedQty    Decimal  @default(0) @db.Decimal(18, 6)
+  id              String           @id @default(uuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  returnId        String
+  returnRecord    Return           @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  productId       String
+  product         Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
+  sourceLineType  String
+  sourceLineId    String
+  requestedQty    Decimal          @db.Decimal(18, 6)
+  receivedQty     Decimal          @default(0) @db.Decimal(18, 6)
+  restockedQty    Decimal          @default(0) @db.Decimal(18, 6)
+  writtenOffQty   Decimal          @default(0) @db.Decimal(18, 6)
+  creditedQty     Decimal          @default(0) @db.Decimal(18, 6)
   creditNoteLines CreditNoteLine[]
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   @@index([tenantId, returnId])
   @@index([tenantId, productId])
@@ -1228,24 +1315,24 @@ model CreditNoteLine {
 }
 
 model CustomerPayment {
-  id              String                @id @default(uuid())
-  tenantId        String
-  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  reference       String
-  customerId      String
-  customer        Partner               @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  bankAccountId   String?
-  bankAccount     BankAccount?          @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
-  paymentDate     DateTime              @default(now())
-  method          CustomerPaymentMethod @default(BANK_TRANSFER)
-  status          CustomerPaymentStatus @default(RECORDED)
-  currencyCode    String                @default("NGN")
-  amountMinor     Int
-  unappliedMinor  Int                   @default(0)
-  note            String?
-  allocations     CustomerPaymentAllocation[]
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
+  id             String                      @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference      String
+  customerId     String
+  customer       Partner                     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  bankAccountId  String?
+  bankAccount    BankAccount?                @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  paymentDate    DateTime                    @default(now())
+  method         CustomerPaymentMethod       @default(BANK_TRANSFER)
+  status         CustomerPaymentStatus       @default(RECORDED)
+  currencyCode   String                      @default("NGN")
+  amountMinor    Int
+  unappliedMinor Int                         @default(0)
+  note           String?
+  allocations    CustomerPaymentAllocation[]
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
 
   @@unique([tenantId, reference])
   @@index([tenantId, customerId, paymentDate])
@@ -1269,32 +1356,32 @@ model CustomerPaymentAllocation {
 }
 
 model SalesOrderApprovalEvent {
-  id           String                     @id @default(uuid())
-  tenantId     String
-  tenant       Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  salesOrderId String
-  salesOrder   SalesOrder                 @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
-  decision     SalesOrderApprovalDecision
+  id              String                     @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  salesOrderId    String
+  salesOrder      SalesOrder                 @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  decision        SalesOrderApprovalDecision
   decidedByUserId String?
-  decidedByUser   User?                   @relation(fields: [decidedByUserId], references: [id], onDelete: SetNull)
-  decisionNote String?
-  createdAt    DateTime                   @default(now())
+  decidedByUser   User?                      @relation(fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  decisionNote    String?
+  createdAt       DateTime                   @default(now())
 
   @@index([tenantId, salesOrderId, createdAt])
   @@index([tenantId, decision, createdAt])
 }
 
 model PurchaseOrderApprovalEvent {
-  id           String                        @id @default(uuid())
-  tenantId     String
-  tenant       Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  id              String                        @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder              @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  decision     PurchaseOrderApprovalDecision
+  purchaseOrder   PurchaseOrder                 @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  decision        PurchaseOrderApprovalDecision
   decidedByUserId String?
-  decidedByUser   User?                      @relation(fields: [decidedByUserId], references: [id], onDelete: SetNull)
-  decisionNote String?
-  createdAt    DateTime                      @default(now())
+  decidedByUser   User?                         @relation(fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  decisionNote    String?
+  createdAt       DateTime                      @default(now())
 
   @@index([tenantId, purchaseOrderId, createdAt])
   @@index([tenantId, decision, createdAt])
