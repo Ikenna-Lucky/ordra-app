@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
+import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { FinanceService } from './finance.service';
 
 @UseGuards(AccessGuard)
@@ -34,6 +35,22 @@ export class FinanceController {
   @RequirePermission('finance.ledger.read')
   listJournals(@Req() request: Request) {
     return this.finance.listJournals(tenantContextFromRequest(request));
+  }
+
+  @Get('reports/trial-balance')
+  @RequirePermission('finance.ledger.read')
+  getTrialBalance(@Req() request: Request, @Query() query: LedgerReportQueryDto) {
+    return this.finance.getTrialBalance(tenantContextFromRequest(request), query);
+  }
+
+  @Get('accounts/:accountId/ledger')
+  @RequirePermission('finance.ledger.read')
+  getAccountLedger(
+    @Req() request: Request,
+    @Param('accountId') accountId: string,
+    @Query() query: LedgerReportQueryDto,
+  ) {
+    return this.finance.getAccountLedger(tenantContextFromRequest(request), accountId, query);
   }
 
   @Get('journals/:journalId')

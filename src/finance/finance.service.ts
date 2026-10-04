@@ -13,6 +13,11 @@ import {
   CreateManualJournalDto,
   CreateManualJournalLineDto,
 } from './dto/create-manual-journal.dto';
+import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+
+type LedgerReportDateRange = {
+  journalDate?: Prisma.DateTimeFilter;
+};
 
 @Injectable()
 export class FinanceService {
@@ -115,6 +120,148 @@ export class FinanceService {
       include: this.journalInclude(),
       orderBy: { journalDate: 'desc' },
     });
+  }
+
+  async getTrialBalance(context: TenantContext, query: LedgerReportQueryDto) {
+    const range = this.buildLedgerReportDateRange(query);
+    const [accounts, journalLines] = await Promise.all([
+      this.prisma.chartAccount.findMany({
+        where: { tenantId: context.tenantId, isActive: true },
+        orderBy: { code: 'asc' },
+      }),
+      this.prisma.journalLine.findMany({
+        where: {
+          tenantId: context.tenantId,
+          journal: {
+            tenantId: context.tenantId,
+            status: JournalStatus.POSTED,
+            journalDate: range.journalDate,
+          },
+        },
+        include: { account: true },
+      }),
+    ]);
+
+    const totalsByAccountId = new Map<string, { debitMinor: number; creditMinor: number }>();
+    for (const line of journalLines) {
+      const totals = totalsByAccountId.get(line.accountId) ?? { debitMinor: 0, creditMinor: 0 };
+      totals.debitMinor += line.debitMinor;
+      totals.creditMinor += line.creditMinor;
+      totalsByAccountId.set(line.accountId, totals);
+    }
+
+    const accountsWithBalances = accounts.map((account) => {
+      const totals = totalsByAccountId.get(account.id) ?? { debitMinor: 0, creditMinor: 0 };
+      return {
+        accountId: account.id,
+        code: account.code,
+        name: account.name,
+        accountType: account.accountType,
+        debitMinor: totals.debitMinor,
+        creditMinor: totals.creditMinor,
+        netDebitMinor: Math.max(totals.debitMinor - totals.creditMinor, 0),
+        netCreditMinor: Math.max(totals.creditMinor - totals.debitMinor, 0),
+      };
+    });
+
+    const totalDebitMinor = accountsWithBalances.reduce(
+      (total, account) => total + account.debitMinor,
+      0,
+    );
+    const totalCreditMinor = accountsWithBalances.reduce(
+      (total, account) => total + account.creditMinor,
+      0,
+    );
+
+    return {
+      period: this.reportPeriod(query),
+      totalDebitMinor,
+      totalCreditMinor,
+      isBalanced: totalDebitMinor === totalCreditMinor,
+      accounts: accountsWithBalances,
+    };
+  }
+
+  async getAccountLedger(
+    context: TenantContext,
+    accountId: string,
+    query: LedgerReportQueryDto,
+  ) {
+    const range = this.buildLedgerReportDateRange(query);
+    const account = await this.prisma.chartAccount.findFirst({
+      where: { id: accountId, tenantId: context.tenantId },
+    });
+
+    if (!account) {
+      throw new NotFoundException('Ledger account not found for this tenant.');
+    }
+
+    const openingBalance = await this.prisma.journalLine.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        accountId,
+        journal: {
+          tenantId: context.tenantId,
+          status: JournalStatus.POSTED,
+          ...(query.startDate ? { journalDate: { lt: new Date(query.startDate) } } : {}),
+        },
+      },
+      _sum: { debitMinor: true, creditMinor: true },
+    });
+
+    const openingBalanceMinor =
+      (openingBalance._sum.debitMinor ?? 0) - (openingBalance._sum.creditMinor ?? 0);
+
+    const lines = await this.prisma.journalLine.findMany({
+      where: {
+        tenantId: context.tenantId,
+        accountId,
+        journal: {
+          tenantId: context.tenantId,
+          status: JournalStatus.POSTED,
+          journalDate: range.journalDate,
+        },
+      },
+      include: {
+        journal: true,
+        partner: true,
+        product: true,
+      },
+      orderBy: [{ journal: { journalDate: 'asc' } }, { createdAt: 'asc' }],
+    });
+
+    let runningBalanceMinor = openingBalanceMinor;
+    const movements = lines.map((line) => {
+      runningBalanceMinor += line.debitMinor - line.creditMinor;
+
+      return {
+        journalLineId: line.id,
+        journalId: line.journalId,
+        journalReference: line.journal.reference,
+        journalDate: line.journal.journalDate,
+        sourceType: line.journal.sourceType,
+        sourceId: line.journal.sourceId,
+        debitMinor: line.debitMinor,
+        creditMinor: line.creditMinor,
+        runningBalanceMinor,
+        partnerName: line.partner?.name ?? null,
+        productName: line.product?.name ?? null,
+        memo: line.memo ?? line.journal.memo,
+      };
+    });
+
+    return {
+      period: this.reportPeriod(query),
+      account: {
+        accountId: account.id,
+        code: account.code,
+        name: account.name,
+        accountType: account.accountType,
+      },
+      openingBalanceMinor,
+      closingBalanceMinor: runningBalanceMinor,
+      movements,
+    };
   }
 
   async getJournal(context: TenantContext, journalId: string) {
@@ -379,6 +526,36 @@ export class FinanceService {
       postedByUser: { select: { id: true, email: true, displayName: true } },
       reversalOfJournal: true,
       lines: { include: { account: true, partner: true, product: true } },
+    };
+  }
+
+  private buildLedgerReportDateRange(query: LedgerReportQueryDto): LedgerReportDateRange {
+    const startDate = query.startDate ? new Date(query.startDate) : undefined;
+    const endDate = query.endDate ?? query.asOfDate;
+    const resolvedEndDate = endDate ? new Date(endDate) : undefined;
+
+    if (startDate && resolvedEndDate && startDate > resolvedEndDate) {
+      throw new BadRequestException('Report start date cannot be after end date.');
+    }
+
+    if (!startDate && !resolvedEndDate) {
+      return {};
+    }
+
+    // Finance reports read only posted journals; drafts are proposals, not ledger truth.
+    return {
+      journalDate: {
+        ...(startDate ? { gte: startDate } : {}),
+        ...(resolvedEndDate ? { lte: resolvedEndDate } : {}),
+      },
+    };
+  }
+
+  private reportPeriod(query: LedgerReportQueryDto) {
+    return {
+      startDate: query.startDate ?? null,
+      endDate: query.endDate ?? null,
+      asOfDate: query.asOfDate ?? null,
     };
   }
 

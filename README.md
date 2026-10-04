@@ -37,6 +37,7 @@ This is the first backend foundation. It includes:
 - Supplier payment recording against posted supplier bills with outstanding-balance settlement.
 - Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
 - Finance foundation for accounting periods, manual journals and balanced journal posting.
+- Finance reporting read models for trial balance and account ledger inspection.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -161,6 +162,8 @@ npm run start:dev
 - `GET /api/finance/journals/:journalId` returns a journal detail.
 - `POST /api/finance/journals/manual` creates a balanced draft manual journal.
 - `POST /api/finance/journals/:journalId/post` posts a balanced draft journal.
+- `GET /api/finance/reports/trial-balance` returns posted journal balances by account.
+- `GET /api/finance/accounts/:accountId/ledger` returns posted journal movements for one ledger account.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
