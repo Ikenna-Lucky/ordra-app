@@ -147,6 +147,21 @@ enum ExportJobStatus {
   EXPIRED
 }
 
+enum DocumentRenderEntityType {
+  INVOICE
+  CREDIT_NOTE
+  PURCHASE_ORDER
+  PURCHASE_RECEIPT
+  DISPATCH
+}
+
+enum DocumentRenderStatus {
+  QUEUED
+  RENDERED
+  FAILED
+  CANCELLED
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -384,6 +399,7 @@ model Tenant {
   storedFiles                 StoredFile[]
   backgroundJobs              BackgroundJob[]
   exportJobs                  ExportJob[]
+  documentRenders             DocumentRender[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -955,6 +971,7 @@ model StoredFile {
   createdByUserId String?
   createdByUser   User?                @relation("CreatedStoredFiles", fields: [createdByUserId], references: [id], onDelete: SetNull)
   exportJobs      ExportJob[]
+  documentRenders DocumentRender[]
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
 
@@ -978,6 +995,7 @@ model BackgroundJob {
   startedAt       DateTime?
   finishedAt      DateTime?
   exportJobs      ExportJob[]
+  documentRenders DocumentRender[]
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
@@ -1002,6 +1020,28 @@ model ExportJob {
   updatedAt   DateTime        @updatedAt
 
   @@index([tenantId, exportType, status, createdAt])
+  @@index([tenantId, jobId])
+  @@index([tenantId, fileId])
+}
+
+model DocumentRender {
+  id           String                   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  entityType   DocumentRenderEntityType
+  entityId     String
+  status       DocumentRenderStatus     @default(QUEUED)
+  fileId       String?
+  file         StoredFile?              @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  jobId        String
+  job          BackgroundJob            @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  renderedAt   DateTime?
+  errorMessage String?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  @@index([tenantId, entityType, entityId, createdAt])
+  @@index([tenantId, status, createdAt])
   @@index([tenantId, jobId])
   @@index([tenantId, fileId])
 }

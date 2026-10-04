@@ -40,6 +40,7 @@ This is the first backend foundation. It includes:
 - Finance reporting read models for trial balance and account ledger inspection.
 - Manual journal reversal with linked offsetting journals.
 - Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
+- Document render foundation with queued background job tracking for operational PDFs and files.
 - Export job foundation with queued background job tracking for report and record exports.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
@@ -181,6 +182,9 @@ npm run start:dev
 - `GET /api/finance/bank-statements/:statementId/lines/:lineId/suggestions` returns conservative customer/supplier payment match suggestions.
 - `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches` accepts a manual match to a customer or supplier payment.
 - `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse` reverses an accepted reconciliation match.
+- `GET /api/document-renders` lists tenant document render jobs with their background job and file metadata.
+- `GET /api/document-renders/:renderId` returns one tenant document render job.
+- `POST /api/document-renders` queues a tenant document render for later worker processing.
 - `GET /api/exports` lists tenant export jobs with their background job and file metadata.
 - `GET /api/exports/:exportJobId` returns one tenant export job.
 - `POST /api/exports` queues a tenant export job for later worker processing.

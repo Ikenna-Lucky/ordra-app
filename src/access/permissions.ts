@@ -68,6 +68,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Manage journals, postings, payments and finance controls.',
   },
   {
+    key: 'documents.manage',
+    description: 'Request and inspect generated operational documents.',
+  },
+  {
     key: 'exports.manage',
     description: 'Request and inspect tenant report and record exports.',
   },
