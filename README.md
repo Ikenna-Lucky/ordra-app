@@ -33,6 +33,13 @@ This is the first backend foundation. It includes:
 - Purchase order approval decisions with append-only approval event history.
 - Purchase goods receipt posting with stock balance updates and movement history.
 - Draft supplier bill generation from posted goods receipts without additional stock movement.
+- Supplier bill posting from draft to posted payable state with audit history.
+- Supplier payment recording against posted supplier bills with outstanding-balance settlement.
+- Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
+- Finance foundation for accounting periods, manual journals and balanced journal posting.
+- Finance reporting read models for trial balance and account ledger inspection.
+- Invoice posting to balanced receivables, revenue and tax journals.
+- Customer payment posting to balanced cash/bank and receivables journals.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -116,12 +123,13 @@ npm run start:dev
 - `POST /api/sales/orders/:orderId/dispatch` posts a dispatch for reserved stock and consumes sales reservations.
 - `GET /api/sales/invoices` lists draft and posted sales invoices.
 - `GET /api/sales/invoices/:invoiceId` returns a sales invoice detail.
+- `POST /api/sales/invoices/:invoiceId/post` posts a draft invoice and creates its receivables journal.
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
 - `GET /api/sales/credit-notes` lists customer credit notes.
 - `GET /api/sales/credit-notes/:creditNoteId` returns a customer credit note detail.
 - `GET /api/sales/payments` lists customer payments.
 - `GET /api/sales/payments/:paymentId` returns a customer payment detail.
-- `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against an invoice.
+- `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against a posted invoice and creates its receipt journal.
 - `GET /api/sales/reports/control-summary` returns sales control totals and operational counts.
 - `GET /api/sales/reports/receivables-aging` returns outstanding invoice aging buckets.
 - `GET /api/sales/reports/fulfilment-exceptions` returns approval, reservation, dispatch and credit blockers.
@@ -131,6 +139,9 @@ npm run start:dev
 - `POST /api/sales/returns/:returnId/receive` receives customer return lines and classifies them as restocked or quarantined.
 - `POST /api/sales/returns/:returnId/credit-note` generates a draft credit note from an inspected customer return.
 - `GET /api/purchasing/orders` lists purchase orders with supplier, branch, warehouse and lines.
+- `GET /api/purchasing/reports/control-summary` returns purchasing control totals and operational counts.
+- `GET /api/purchasing/reports/payables-aging` returns outstanding supplier bill aging buckets.
+- `GET /api/purchasing/reports/purchasing-exceptions` returns approval, receiving, billing and overdue payable blockers.
 - `GET /api/purchasing/orders/:orderId` returns a purchase order detail.
 - `POST /api/purchasing/orders` creates a draft purchase order.
 - `PATCH /api/purchasing/orders/:orderId` updates a draft purchase order.
@@ -142,7 +153,20 @@ npm run start:dev
 - `POST /api/purchasing/orders/:orderId/receive` posts a goods receipt for an approved purchase order.
 - `GET /api/purchasing/supplier-bills` lists supplier bills with supplier, order, receipt and lines.
 - `GET /api/purchasing/supplier-bills/:billId` returns a supplier bill detail.
+- `GET /api/purchasing/payments` lists supplier payments.
+- `GET /api/purchasing/payments/:paymentId` returns a supplier payment detail.
+- `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill.
+- `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill.
 - `POST /api/purchasing/receipts/:receiptId/bill` generates a draft supplier bill from a posted goods receipt.
+- `GET /api/finance/periods` lists accounting periods.
+- `POST /api/finance/periods` creates an accounting period.
+- `POST /api/finance/periods/:periodId/lock` locks an accounting period when no draft journals remain.
+- `GET /api/finance/journals` lists journals with lines.
+- `GET /api/finance/journals/:journalId` returns a journal detail.
+- `POST /api/finance/journals/manual` creates a balanced draft manual journal.
+- `POST /api/finance/journals/:journalId/post` posts a balanced draft journal.
+- `GET /api/finance/reports/trial-balance` returns posted journal balances by account.
+- `GET /api/finance/accounts/:accountId/ledger` returns posted journal movements for one ledger account.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

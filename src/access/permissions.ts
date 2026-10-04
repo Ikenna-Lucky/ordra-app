@@ -60,6 +60,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Approve purchase orders and purchasing exceptions.',
   },
   {
+    key: 'finance.ledger.read',
+    description: 'View accounting periods, journals and ledger reports.',
+  },
+  {
     key: 'finance.ledger.manage',
     description: 'Manage journals, postings, payments and finance controls.',
   },
