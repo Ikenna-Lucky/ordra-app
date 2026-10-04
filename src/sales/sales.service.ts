@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   CustomerPaymentMethod,
+  InvoiceStatus,
   PartnerType,
   Prisma,
   InvoicePaymentStatus,
@@ -16,6 +17,7 @@ import {
   StockReservationStatus,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
+import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto, CreateSalesOrderLineDto } from './dto/create-sales-order.dto';
@@ -50,7 +52,10 @@ type SalesReportDateRange = {
 
 @Injectable()
 export class SalesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly finance: FinanceService,
+  ) {}
 
   listOrders(context: TenantContext) {
     return this.prisma.salesOrder.findMany({
@@ -349,6 +354,87 @@ export class SalesService {
     }
 
     return invoice;
+  }
+
+  async postInvoice(context: TenantContext, invoiceId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const invoice = await tx.invoice.findFirst({
+          where: { id: invoiceId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
+
+        if (!invoice) {
+          throw new NotFoundException('Invoice not found for this tenant.');
+        }
+
+        if (invoice.status === InvoiceStatus.POSTED) {
+          const postedInvoice = await tx.invoice.findFirstOrThrow({
+            where: { id: invoice.id, tenantId: context.tenantId },
+            include: {
+              customer: true,
+              salesOrder: true,
+              dispatch: true,
+              lines: { include: { product: true, taxCode: true } },
+              paymentAllocations: { include: { customerPayment: true } },
+            },
+          });
+          const journal = await tx.journal.findFirst({
+            where: {
+              tenantId: context.tenantId,
+              sourceType: 'INVOICE',
+              sourceId: invoice.id,
+            },
+            include: {
+              period: true,
+              lines: { include: { account: true, partner: true, product: true } },
+            },
+          });
+
+          return { invoice: postedInvoice, journal };
+        }
+
+        if (invoice.status !== InvoiceStatus.DRAFT) {
+          throw new BadRequestException('Only draft invoices can be posted.');
+        }
+
+        if (invoice.lines.length === 0) {
+          throw new BadRequestException('Invoice must have at least one line before posting.');
+        }
+
+        if (invoice.grandTotalMinor <= 0 || invoice.outstandingMinor !== invoice.grandTotalMinor) {
+          throw new BadRequestException('Invoice totals are not ready for posting.');
+        }
+
+        // Invoice status and its receivable journal must commit together to avoid orphan finance state.
+        const journal = await this.finance.createPostedInvoiceJournal(context, invoice, tx);
+
+        const postedInvoice = await tx.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            status: InvoiceStatus.POSTED,
+            postedAt: new Date(),
+          },
+          include: {
+            customer: true,
+            salesOrder: true,
+            dispatch: true,
+            lines: { include: { product: true, taxCode: true } },
+            paymentAllocations: { include: { customerPayment: true } },
+          },
+        });
+
+        await this.recordInvoiceAudit(tx, context, invoice.id, 'INVOICE_POSTED', {
+          invoiceReference: invoice.reference,
+          journalId: journal.id,
+          journalReference: journal.reference,
+          grandTotalMinor: invoice.grandTotalMinor,
+        });
+
+        return { invoice: postedInvoice, journal };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   listCustomerPayments(context: TenantContext) {
@@ -906,8 +992,8 @@ export class SalesService {
           throw new NotFoundException('Invoice not found for this tenant.');
         }
 
-        if (invoice.status === 'CANCELLED' || invoice.status === 'REVERSED') {
-          throw new BadRequestException('Cancelled or reversed invoices cannot receive payments.');
+        if (invoice.status !== InvoiceStatus.POSTED) {
+          throw new BadRequestException('Only posted invoices can receive payments.');
         }
 
         if (invoice.outstandingMinor <= 0) {

@@ -202,6 +202,12 @@ export class SalesController {
     return this.sales.getInvoice(tenantContextFromRequest(request), invoiceId);
   }
 
+  @Post('invoices/:invoiceId/post')
+  @RequirePermission('finance.ledger.manage')
+  postInvoice(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
+    return this.sales.postInvoice(tenantContextFromRequest(request), invoiceId);
+  }
+
   @Post('invoices/:invoiceId/payments')
   @RequirePermission('finance.ledger.manage')
   recordInvoicePayment(

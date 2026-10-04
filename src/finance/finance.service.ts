@@ -18,6 +18,16 @@ import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
 };
+type InvoiceJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  customerId: string;
+  invoiceDate: Date;
+  subtotalMinor: number;
+  taxTotalMinor: number;
+  grandTotalMinor: number;
+};
 
 @Injectable()
 export class FinanceService {
@@ -387,6 +397,99 @@ export class FinanceService {
     );
   }
 
+  async createPostedInvoiceJournal(
+    context: TenantContext,
+    invoice: InvoiceJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.INVOICE,
+        sourceId: invoice.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Invoice already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, invoice.invoiceDate, tx);
+    const receivablesAccount = await this.findPostingAccountByCode(
+      context,
+      '1100',
+      'Accounts receivable account 1100 is required before invoice posting.',
+      tx,
+    );
+    const revenueAccount = await this.findPostingAccountByCode(
+      context,
+      '4000',
+      'Sales revenue account 4000 is required before invoice posting.',
+      tx,
+    );
+    const vatPayableAccount =
+      invoice.taxTotalMinor > 0
+        ? await this.findPostingAccountByCode(
+            context,
+            '2100',
+            'VAT payable account 2100 is required before posting taxed invoices.',
+            tx,
+          )
+        : undefined;
+
+    // MVP automatic postings use fixed setup account codes until tenant-configurable posting rules land.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: receivablesAccount.id,
+        debitMinor: invoice.grandTotalMinor,
+        creditMinor: 0,
+        partnerId: invoice.customerId,
+        memo: `Receivable for invoice ${invoice.reference}`,
+      },
+      {
+        tenantId: context.tenantId,
+        accountId: revenueAccount.id,
+        debitMinor: 0,
+        creditMinor: invoice.subtotalMinor,
+        partnerId: invoice.customerId,
+        memo: `Revenue for invoice ${invoice.reference}`,
+      },
+      ...(invoice.taxTotalMinor > 0 && vatPayableAccount
+        ? [
+            {
+              tenantId: context.tenantId,
+              accountId: vatPayableAccount.id,
+              debitMinor: 0,
+              creditMinor: invoice.taxTotalMinor,
+              partnerId: invoice.customerId,
+              memo: `Tax payable for invoice ${invoice.reference}`,
+            },
+          ]
+        : []),
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-${invoice.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.INVOICE,
+        sourceId: invoice.id,
+        journalDate: invoice.invoiceDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Invoice posting for ${invoice.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
   private async buildJournalLineDrafts(
     context: TenantContext,
     lines: CreateManualJournalLineDto[],
@@ -460,6 +563,28 @@ export class FinanceService {
     }
 
     return period;
+  }
+
+  private async findPostingAccountByCode(
+    context: TenantContext,
+    code: string,
+    message: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const account = await tx.chartAccount.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        code,
+        isActive: true,
+        isPosting: true,
+      },
+    });
+
+    if (!account) {
+      throw new BadRequestException(message);
+    }
+
+    return account;
   }
 
   private assertBalancedJournal(

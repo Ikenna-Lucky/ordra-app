@@ -38,6 +38,7 @@ This is the first backend foundation. It includes:
 - Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
 - Finance foundation for accounting periods, manual journals and balanced journal posting.
 - Finance reporting read models for trial balance and account ledger inspection.
+- Invoice posting to balanced receivables, revenue and tax journals.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -121,6 +122,7 @@ npm run start:dev
 - `POST /api/sales/orders/:orderId/dispatch` posts a dispatch for reserved stock and consumes sales reservations.
 - `GET /api/sales/invoices` lists draft and posted sales invoices.
 - `GET /api/sales/invoices/:invoiceId` returns a sales invoice detail.
+- `POST /api/sales/invoices/:invoiceId/post` posts a draft invoice and creates its receivables journal.
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
 - `GET /api/sales/credit-notes` lists customer credit notes.
 - `GET /api/sales/credit-notes/:creditNoteId` returns a customer credit note detail.
