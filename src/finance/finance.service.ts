@@ -28,6 +28,15 @@ type InvoiceJournalInput = {
   taxTotalMinor: number;
   grandTotalMinor: number;
 };
+type CustomerPaymentJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  customerId: string;
+  bankAccountId: string | null;
+  paymentDate: Date;
+  amountMinor: number;
+};
 
 @Injectable()
 export class FinanceService {
@@ -490,6 +499,80 @@ export class FinanceService {
     });
   }
 
+  async createPostedCustomerPaymentJournal(
+    context: TenantContext,
+    payment: CustomerPaymentJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Customer payment already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
+    const cashBankAccount = payment.bankAccountId
+      ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
+      : await this.findPostingAccountByCode(
+          context,
+          '1000',
+          'Cash or bank account 1000 is required before posting payments without a bank account.',
+          tx,
+        );
+    const receivablesAccount = await this.findPostingAccountByCode(
+      context,
+      '1100',
+      'Accounts receivable account 1100 is required before customer payment posting.',
+      tx,
+    );
+
+    // Receipts settle AR immediately; bank reconciliation will later prove the bank statement match.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: cashBankAccount.id,
+        debitMinor: payment.amountMinor,
+        creditMinor: 0,
+        partnerId: payment.customerId,
+        memo: `Cash received for payment ${payment.reference}`,
+      },
+      {
+        tenantId: context.tenantId,
+        accountId: receivablesAccount.id,
+        debitMinor: 0,
+        creditMinor: payment.amountMinor,
+        partnerId: payment.customerId,
+        memo: `Receivable settled by payment ${payment.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-PAY-${payment.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+        journalDate: payment.paymentDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Customer payment posting for ${payment.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
   private async buildJournalLineDrafts(
     context: TenantContext,
     lines: CreateManualJournalLineDto[],
@@ -585,6 +668,32 @@ export class FinanceService {
     }
 
     return account;
+  }
+
+  private async findBankLedgerAccount(
+    context: TenantContext,
+    bankAccountId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const bankAccount = await tx.bankAccount.findFirst({
+      where: { id: bankAccountId, tenantId: context.tenantId, isActive: true },
+      include: { ledgerAccount: true },
+    });
+
+    if (!bankAccount) {
+      throw new NotFoundException('Bank account not found for this tenant.');
+    }
+
+    if (
+      !bankAccount.ledgerAccount ||
+      !bankAccount.ledgerAccount.isActive ||
+      !bankAccount.ledgerAccount.isPosting ||
+      bankAccount.ledgerAccount.tenantId !== context.tenantId
+    ) {
+      throw new BadRequestException('Bank account must be linked to an active posting ledger account.');
+    }
+
+    return bankAccount.ledgerAccount;
   }
 
   private assertBalancedJournal(

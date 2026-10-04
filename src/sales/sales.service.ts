@@ -1004,20 +1004,6 @@ export class SalesService {
           throw new BadRequestException('Payment amount exceeds invoice outstanding balance.');
         }
 
-        if (dto.bankAccountId) {
-          const bankAccount = await tx.bankAccount.findFirst({
-            where: {
-              id: dto.bankAccountId,
-              tenantId: context.tenantId,
-              isActive: true,
-            },
-          });
-
-          if (!bankAccount) {
-            throw new NotFoundException('Bank account not found for this tenant.');
-          }
-        }
-
         const reference = dto.reference.toUpperCase();
         const duplicateReference = await tx.customerPayment.findUnique({
           where: {
@@ -1061,6 +1047,13 @@ export class SalesService {
           include: this.customerPaymentInclude(),
         });
 
+        // The receipt journal, allocation and invoice balance must move together for AR integrity.
+        const journal = await this.finance.createPostedCustomerPaymentJournal(
+          context,
+          payment,
+          tx,
+        );
+
         const updatedInvoice = await tx.invoice.update({
           where: { id: invoice.id },
           data: {
@@ -1080,11 +1073,13 @@ export class SalesService {
           invoiceReference: invoice.reference,
           paymentId: payment.id,
           paymentReference: payment.reference,
+          journalId: journal.id,
+          journalReference: journal.reference,
           amountMinor: dto.amountMinor,
           outstandingMinor: updatedInvoice.outstandingMinor,
         });
 
-        return { invoice: updatedInvoice, payment };
+        return { invoice: updatedInvoice, payment, journal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
