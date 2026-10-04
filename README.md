@@ -38,6 +38,7 @@ This is the first backend foundation. It includes:
 - Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
 - Finance foundation for accounting periods, manual journals and balanced journal posting.
 - Finance reporting read models for trial balance and account ledger inspection.
+- Manual journal reversal with linked offsetting journals.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -169,6 +170,7 @@ npm run start:dev
 - `GET /api/finance/journals/:journalId` returns a journal detail.
 - `POST /api/finance/journals/manual` creates a balanced draft manual journal.
 - `POST /api/finance/journals/:journalId/post` posts a balanced draft journal.
+- `POST /api/finance/journals/:journalId/reverse` reverses a posted manual journal with an offsetting posted journal.
 - `GET /api/finance/reports/trial-balance` returns posted journal balances by account.
 - `GET /api/finance/accounts/:accountId/ledger` returns posted journal movements for one ledger account.
 

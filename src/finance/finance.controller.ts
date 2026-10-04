@@ -6,6 +6,7 @@ import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { ReverseJournalDto } from './dto/reverse-journal.dto';
 import { FinanceService } from './finance.service';
 
 @UseGuards(AccessGuard)
@@ -69,5 +70,15 @@ export class FinanceController {
   @RequirePermission('finance.ledger.manage')
   postJournal(@Req() request: Request, @Param('journalId') journalId: string) {
     return this.finance.postJournal(tenantContextFromRequest(request), journalId);
+  }
+
+  @Post('journals/:journalId/reverse')
+  @RequirePermission('finance.ledger.manage')
+  reverseJournal(
+    @Req() request: Request,
+    @Param('journalId') journalId: string,
+    @Body() dto: ReverseJournalDto,
+  ) {
+    return this.finance.reverseJournal(tenantContextFromRequest(request), journalId, dto);
   }
 }

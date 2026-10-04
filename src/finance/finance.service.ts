@@ -14,6 +14,7 @@ import {
   CreateManualJournalLineDto,
 } from './dto/create-manual-journal.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { ReverseJournalDto } from './dto/reverse-journal.dto';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -430,6 +431,104 @@ export class FinanceService {
         });
 
         return postedJournal;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseJournal(context: TenantContext, journalId: string, dto: ReverseJournalDto) {
+    const reversalDate = dto.reversalDate ? new Date(dto.reversalDate) : new Date();
+    const reference = dto.reference.toUpperCase();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const journal = await tx.journal.findFirst({
+          where: { id: journalId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
+
+        if (!journal) {
+          throw new NotFoundException('Journal not found for this tenant.');
+        }
+
+        if (journal.status !== JournalStatus.POSTED) {
+          throw new BadRequestException('Only posted journals can be reversed.');
+        }
+
+        if (journal.journalType !== JournalType.MANUAL) {
+          throw new BadRequestException(
+            'Only manual journals can be reversed here. Operational source documents need their own reversal workflow.',
+          );
+        }
+
+        if (journal.lines.length < 2) {
+          throw new BadRequestException('Posted journal must have lines before reversal.');
+        }
+
+        const existingReversal = await tx.journal.findFirst({
+          where: { tenantId: context.tenantId, reversalOfJournalId: journal.id },
+        });
+
+        if (existingReversal) {
+          throw new BadRequestException('Journal already has a reversal.');
+        }
+
+        const duplicateReference = await tx.journal.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Journal reference already exists for this tenant.');
+        }
+
+        const period = await this.findOpenPeriodForDate(context, reversalDate, tx);
+        const reversalLines = journal.lines.map((line) => ({
+          tenantId: context.tenantId,
+          accountId: line.accountId,
+          debitMinor: line.creditMinor,
+          creditMinor: line.debitMinor,
+          partnerId: line.partnerId,
+          productId: line.productId,
+          memo: line.memo ? `Reversal: ${line.memo}` : `Reversal of ${journal.reference}`,
+        }));
+
+        // Reversal journals preserve history: the original stays posted and this entry offsets it.
+        this.assertBalancedJournal(reversalLines);
+
+        const reversal = await tx.journal.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            journalType: JournalType.REVERSAL,
+            status: JournalStatus.POSTED,
+            sourceType: journal.sourceType,
+            sourceId: journal.sourceId ?? journal.id,
+            journalDate: reversalDate,
+            periodId: period.id,
+            postedAt: new Date(),
+            postedByUserId: context.userId,
+            reversalOfJournalId: journal.id,
+            memo: `Reversal of ${journal.reference}: ${dto.reason}`,
+            lines: { create: reversalLines },
+          },
+          include: this.journalInclude(),
+        });
+
+        await this.recordFinanceAudit(tx, context, reversal.id, 'JOURNAL_REVERSED', {
+          originalJournalId: journal.id,
+          originalReference: journal.reference,
+          reversalReference: reversal.reference,
+          reversalDate: reversal.journalDate.toISOString(),
+          periodId: period.id,
+          reason: dto.reason,
+        });
+
+        return { originalJournalId: journal.id, reversal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
