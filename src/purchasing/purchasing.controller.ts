@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -7,6 +7,7 @@ import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
+import { PurchasingReportQueryDto } from './dto/purchasing-report-query.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { RecordSupplierPaymentDto } from './dto/record-supplier-payment.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
@@ -16,6 +17,33 @@ import { PurchasingService } from './purchasing.service';
 @Controller('purchasing')
 export class PurchasingController {
   constructor(private readonly purchasing: PurchasingService) {}
+
+  @Get('reports/control-summary')
+  @RequirePermission('purchasing.orders.read')
+  getPurchasingControlSummary(
+    @Req() request: Request,
+    @Query() query: PurchasingReportQueryDto,
+  ) {
+    return this.purchasing.getPurchasingControlSummary(
+      tenantContextFromRequest(request),
+      query,
+    );
+  }
+
+  @Get('reports/payables-aging')
+  @RequirePermission('purchasing.orders.read')
+  getPayablesAging(@Req() request: Request, @Query() query: PurchasingReportQueryDto) {
+    return this.purchasing.getPayablesAging(tenantContextFromRequest(request), query);
+  }
+
+  @Get('reports/purchasing-exceptions')
+  @RequirePermission('purchasing.orders.read')
+  getPurchasingExceptions(
+    @Req() request: Request,
+    @Query() query: PurchasingReportQueryDto,
+  ) {
+    return this.purchasing.getPurchasingExceptions(tenantContextFromRequest(request), query);
+  }
 
   @Get('orders')
   @RequirePermission('purchasing.orders.read')

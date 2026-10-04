@@ -35,6 +35,7 @@ This is the first backend foundation. It includes:
 - Draft supplier bill generation from posted goods receipts without additional stock movement.
 - Supplier bill posting from draft to posted payable state with audit history.
 - Supplier payment recording against posted supplier bills with outstanding-balance settlement.
+- Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -133,6 +134,9 @@ npm run start:dev
 - `POST /api/sales/returns/:returnId/receive` receives customer return lines and classifies them as restocked or quarantined.
 - `POST /api/sales/returns/:returnId/credit-note` generates a draft credit note from an inspected customer return.
 - `GET /api/purchasing/orders` lists purchase orders with supplier, branch, warehouse and lines.
+- `GET /api/purchasing/reports/control-summary` returns purchasing control totals and operational counts.
+- `GET /api/purchasing/reports/payables-aging` returns outstanding supplier bill aging buckets.
+- `GET /api/purchasing/reports/purchasing-exceptions` returns approval, receiving, billing and overdue payable blockers.
 - `GET /api/purchasing/orders/:orderId` returns a purchase order detail.
 - `POST /api/purchasing/orders` creates a draft purchase order.
 - `PATCH /api/purchasing/orders/:orderId` updates a draft purchase order.

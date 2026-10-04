@@ -20,6 +20,7 @@ import {
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
 import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
+import { PurchasingReportQueryDto } from './dto/purchasing-report-query.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { RecordSupplierPaymentDto } from './dto/record-supplier-payment.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
@@ -30,11 +31,235 @@ type SupplierBillLineDraft = Prisma.SupplierBillLineUncheckedCreateWithoutSuppli
   taxTotalMinor: number;
   lineTotalMinor: number;
 };
+type PurchasingReportDateRange = {
+  createdAt?: Prisma.DateTimeFilter;
+  receivedAt?: Prisma.DateTimeFilter;
+  billDate?: Prisma.DateTimeFilter;
+  paymentDate?: Prisma.DateTimeFilter;
+};
 const DECIMAL_ZERO = new Prisma.Decimal(0);
 
 @Injectable()
 export class PurchasingService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async getPurchasingControlSummary(
+    context: TenantContext,
+    query: PurchasingReportQueryDto,
+  ) {
+    const range = this.buildReportDateRange(query);
+    const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
+
+    const [
+      orderCount,
+      pendingApprovalCount,
+      approvedAwaitingReceiptCount,
+      partiallyReceivedCount,
+      receiptCount,
+      billTotals,
+      paymentTotals,
+      openBillCount,
+      overdueBillCount,
+    ] = await Promise.all([
+      this.prisma.purchaseOrder.count({
+        where: { tenantId: context.tenantId, createdAt: range.createdAt },
+      }),
+      this.prisma.purchaseOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          status: PurchaseOrderStatus.AWAITING_APPROVAL,
+          createdAt: range.createdAt,
+        },
+      }),
+      this.prisma.purchaseOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          status: PurchaseOrderStatus.APPROVED,
+          createdAt: range.createdAt,
+        },
+      }),
+      this.prisma.purchaseOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          status: PurchaseOrderStatus.PARTIALLY_RECEIVED,
+          createdAt: range.createdAt,
+        },
+      }),
+      this.prisma.purchaseReceipt.count({
+        where: { tenantId: context.tenantId, receivedAt: range.receivedAt },
+      }),
+      this.prisma.supplierBill.aggregate({
+        where: { tenantId: context.tenantId, billDate: range.billDate },
+        _sum: { grandTotalMinor: true, outstandingMinor: true },
+      }),
+      this.prisma.supplierPayment.aggregate({
+        where: { tenantId: context.tenantId, paymentDate: range.paymentDate },
+        _sum: { amountMinor: true },
+      }),
+      this.prisma.supplierBill.count({
+        where: {
+          tenantId: context.tenantId,
+          outstandingMinor: { gt: 0 },
+          status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
+        },
+      }),
+      this.prisma.supplierBill.count({
+        where: {
+          tenantId: context.tenantId,
+          outstandingMinor: { gt: 0 },
+          dueDate: { lt: asOfDate },
+          status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
+        },
+      }),
+    ]);
+
+    return {
+      period: this.reportPeriod(query),
+      orderCount,
+      pendingApprovalCount,
+      approvedAwaitingReceiptCount,
+      partiallyReceivedCount,
+      receiptCount,
+      billedMinor: billTotals._sum.grandTotalMinor ?? 0,
+      paymentMadeMinor: paymentTotals._sum.amountMinor ?? 0,
+      billOutstandingMinor: billTotals._sum.outstandingMinor ?? 0,
+      openBillCount,
+      overdueBillCount,
+    };
+  }
+
+  async getPayablesAging(context: TenantContext, query: PurchasingReportQueryDto) {
+    const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
+    const bills = await this.prisma.supplierBill.findMany({
+      where: {
+        tenantId: context.tenantId,
+        outstandingMinor: { gt: 0 },
+        status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
+      },
+      include: { supplier: true },
+      orderBy: [{ dueDate: 'asc' }, { billDate: 'asc' }],
+    });
+
+    const buckets = {
+      currentMinor: 0,
+      days1To30Minor: 0,
+      days31To60Minor: 0,
+      days61To90Minor: 0,
+      over90Minor: 0,
+    };
+
+    const billsWithAge = bills.map((bill) => {
+      const daysOverdue = Math.max(0, this.daysBetween(bill.dueDate, asOfDate));
+      this.addToAgingBucket(buckets, daysOverdue, bill.outstandingMinor);
+
+      return {
+        supplierBillId: bill.id,
+        reference: bill.reference,
+        supplierId: bill.supplierId,
+        supplierName: bill.supplier.name,
+        billDate: bill.billDate,
+        dueDate: bill.dueDate,
+        currencyCode: bill.currencyCode,
+        outstandingMinor: bill.outstandingMinor,
+        daysOverdue,
+        paymentStatus: bill.paymentStatus,
+      };
+    });
+
+    return {
+      asOfDate,
+      ...buckets,
+      totalOutstandingMinor: billsWithAge.reduce(
+        (total, bill) => total + bill.outstandingMinor,
+        0,
+      ),
+      bills: billsWithAge,
+    };
+  }
+
+  async getPurchasingExceptions(context: TenantContext, query: PurchasingReportQueryDto) {
+    const range = this.buildReportDateRange(query);
+    const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
+
+    const [approvalQueue, receivingQueue, receivedNotBilled, overduePayables] =
+      await Promise.all([
+        this.prisma.purchaseOrder.findMany({
+          where: {
+            tenantId: context.tenantId,
+            status: PurchaseOrderStatus.AWAITING_APPROVAL,
+            createdAt: range.createdAt,
+          },
+          include: { supplier: true, warehouse: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+        this.prisma.purchaseOrder.findMany({
+          where: {
+            tenantId: context.tenantId,
+            status: { in: [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PARTIALLY_RECEIVED] },
+            createdAt: range.createdAt,
+          },
+          include: { supplier: true, warehouse: true },
+          orderBy: { expectedDate: 'asc' },
+        }),
+        this.prisma.purchaseReceipt.findMany({
+          where: {
+            tenantId: context.tenantId,
+            receivedAt: range.receivedAt,
+            supplierBill: null,
+          },
+          include: { purchaseOrder: { include: { supplier: true } }, warehouse: true },
+          orderBy: { receivedAt: 'asc' },
+        }),
+        this.prisma.supplierBill.findMany({
+          where: {
+            tenantId: context.tenantId,
+            outstandingMinor: { gt: 0 },
+            dueDate: { lt: asOfDate },
+            status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
+          },
+          include: { supplier: true },
+          orderBy: { dueDate: 'asc' },
+        }),
+      ]);
+
+    return {
+      period: this.reportPeriod(query),
+      approvalQueue: approvalQueue.map((order) => ({
+        purchaseOrderId: order.id,
+        reference: order.reference,
+        supplierName: order.supplier.name,
+        warehouseName: order.warehouse.name,
+        grandTotalMinor: order.grandTotalMinor,
+        createdAt: order.createdAt,
+      })),
+      receivingQueue: receivingQueue.map((order) => ({
+        purchaseOrderId: order.id,
+        reference: order.reference,
+        supplierName: order.supplier.name,
+        warehouseName: order.warehouse.name,
+        status: order.status,
+        expectedDate: order.expectedDate,
+        grandTotalMinor: order.grandTotalMinor,
+        createdAt: order.createdAt,
+      })),
+      receivedNotBilled: receivedNotBilled.map((receipt) => ({
+        purchaseReceiptId: receipt.id,
+        reference: receipt.reference,
+        purchaseOrderReference: receipt.purchaseOrder.reference,
+        supplierName: receipt.purchaseOrder.supplier.name,
+        warehouseName: receipt.warehouse.name,
+        receivedAt: receipt.receivedAt,
+      })),
+      overduePayables: overduePayables.map((bill) => ({
+        supplierBillId: bill.id,
+        reference: bill.reference,
+        supplierName: bill.supplier.name,
+        dueDate: bill.dueDate,
+        outstandingMinor: bill.outstandingMinor,
+        daysOverdue: Math.max(0, this.daysBetween(bill.dueDate, asOfDate)),
+      })),
+    };
+  }
 
   listOrders(context: TenantContext) {
     return this.prisma.purchaseOrder.findMany({
@@ -1008,6 +1233,89 @@ export class PurchasingService {
         },
       },
     };
+  }
+
+  private buildReportDateRange(query: PurchasingReportQueryDto): PurchasingReportDateRange {
+    const startDate = query.startDate ? new Date(query.startDate) : undefined;
+    const endDate = query.endDate ? new Date(query.endDate) : undefined;
+
+    if (startDate && endDate && startDate > endDate) {
+      throw new BadRequestException('Report start date cannot be after end date.');
+    }
+
+    if (!startDate && !endDate) {
+      return {};
+    }
+
+    const filter = {
+      ...(startDate ? { gte: startDate } : {}),
+      ...(endDate ? { lte: endDate } : {}),
+    };
+
+    return {
+      createdAt: filter,
+      receivedAt: filter,
+      billDate: filter,
+      paymentDate: filter,
+    };
+  }
+
+  private reportPeriod(query: PurchasingReportQueryDto) {
+    return {
+      startDate: query.startDate ?? null,
+      endDate: query.endDate ?? null,
+      asOfDate: query.asOfDate ?? null,
+    };
+  }
+
+  private daysBetween(startDate: Date, endDate: Date) {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+    const startUtc = Date.UTC(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth(),
+      startDate.getUTCDate(),
+    );
+    const endUtc = Date.UTC(
+      endDate.getUTCFullYear(),
+      endDate.getUTCMonth(),
+      endDate.getUTCDate(),
+    );
+
+    return Math.floor((endUtc - startUtc) / millisecondsPerDay);
+  }
+
+  private addToAgingBucket(
+    buckets: {
+      currentMinor: number;
+      days1To30Minor: number;
+      days31To60Minor: number;
+      days61To90Minor: number;
+      over90Minor: number;
+    },
+    daysOverdue: number,
+    outstandingMinor: number,
+  ) {
+    if (daysOverdue <= 0) {
+      buckets.currentMinor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 30) {
+      buckets.days1To30Minor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 60) {
+      buckets.days31To60Minor += outstandingMinor;
+      return;
+    }
+
+    if (daysOverdue <= 90) {
+      buckets.days61To90Minor += outstandingMinor;
+      return;
+    }
+
+    buckets.over90Minor += outstandingMinor;
   }
 
   private async recordOrderAudit(
