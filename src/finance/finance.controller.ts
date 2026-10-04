@@ -4,8 +4,10 @@ import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
+import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
 import { FinanceService } from './finance.service';
 
@@ -58,6 +60,40 @@ export class FinanceController {
   @RequirePermission('finance.ledger.read')
   getJournal(@Req() request: Request, @Param('journalId') journalId: string) {
     return this.finance.getJournal(tenantContextFromRequest(request), journalId);
+  }
+
+  @Get('bank-statements')
+  @RequirePermission('finance.ledger.read')
+  listBankStatements(@Req() request: Request) {
+    return this.finance.listBankStatements(tenantContextFromRequest(request));
+  }
+
+  @Get('bank-statements/:statementId')
+  @RequirePermission('finance.ledger.read')
+  getBankStatement(@Req() request: Request, @Param('statementId') statementId: string) {
+    return this.finance.getBankStatement(tenantContextFromRequest(request), statementId);
+  }
+
+  @Post('bank-statements')
+  @RequirePermission('finance.ledger.manage')
+  createBankStatement(@Req() request: Request, @Body() dto: CreateBankStatementDto) {
+    return this.finance.createBankStatement(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('bank-statements/:statementId/lines/:lineId/matches')
+  @RequirePermission('finance.ledger.manage')
+  matchBankStatementLine(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Body() dto: MatchBankStatementLineDto,
+  ) {
+    return this.finance.matchBankStatementLine(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      dto,
+    );
   }
 
   @Post('journals/manual')

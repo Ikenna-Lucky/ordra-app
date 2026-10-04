@@ -82,6 +82,33 @@ enum JournalSourceType {
   MANUAL
 }
 
+enum BankStatementStatus {
+  IMPORTED
+  RECONCILED
+  CANCELLED
+}
+
+enum BankStatementLineDirection {
+  INFLOW
+  OUTFLOW
+}
+
+enum BankReconciliationLineStatus {
+  UNMATCHED
+  PARTIALLY_MATCHED
+  MATCHED
+}
+
+enum BankReconciliationMatchStatus {
+  ACCEPTED
+  REVERSED
+}
+
+enum BankReconciliationMatchedEntityType {
+  CUSTOMER_PAYMENT
+  SUPPLIER_PAYMENT
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -313,6 +340,9 @@ model Tenant {
   journalLines                JournalLine[]
   taxCodes                    TaxCode[]
   bankAccounts                BankAccount[]
+  bankStatements              BankStatement[]
+  bankStatementLines          BankStatementLine[]
+  bankReconciliationMatches   BankReconciliationMatch[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -789,6 +819,8 @@ model BankAccount {
   ledgerAccountId     String?
   ledgerAccount       ChartAccount?     @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
   isActive            Boolean           @default(true)
+  bankStatements      BankStatement[]
+  bankStatementLines  BankStatementLine[]
   customerPayments    CustomerPayment[]
   supplierPayments    SupplierPayment[]
   createdAt           DateTime          @default(now())
@@ -796,6 +828,75 @@ model BankAccount {
 
   @@unique([tenantId, name])
   @@index([tenantId, isActive])
+}
+
+model BankStatement {
+  id                  String              @id @default(uuid())
+  tenantId            String
+  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  bankAccountId       String
+  bankAccount         BankAccount         @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  reference           String
+  periodStart         DateTime
+  periodEnd           DateTime
+  currencyCode        String              @default("NGN")
+  openingBalanceMinor Int?
+  closingBalanceMinor Int?
+  status              BankStatementStatus @default(IMPORTED)
+  lines               BankStatementLine[]
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, bankAccountId, periodStart, periodEnd])
+  @@index([tenantId, status, periodEnd])
+}
+
+model BankStatementLine {
+  id                 String                         @id @default(uuid())
+  tenantId           String
+  tenant             Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  bankStatementId    String
+  bankStatement      BankStatement                  @relation(fields: [bankStatementId], references: [id], onDelete: Cascade)
+  bankAccountId      String
+  bankAccount        BankAccount                    @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  transactionDate    DateTime
+  direction          BankStatementLineDirection
+  amountMinor        Int
+  matchedAmountMinor Int                            @default(0)
+  status             BankReconciliationLineStatus   @default(UNMATCHED)
+  description        String?
+  externalReference  String?
+  matches            BankReconciliationMatch[]
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+
+  @@index([tenantId, bankStatementId])
+  @@index([tenantId, bankAccountId, transactionDate])
+  @@index([tenantId, status, transactionDate])
+  @@index([tenantId, externalReference])
+}
+
+model BankReconciliationMatch {
+  id                String                              @id @default(uuid())
+  tenantId          String
+  tenant            Tenant                              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  statementLineId   String
+  statementLine     BankStatementLine                   @relation(fields: [statementLineId], references: [id], onDelete: Restrict)
+  matchedEntityType BankReconciliationMatchedEntityType
+  matchedEntityId   String
+  amountMinor       Int
+  status            BankReconciliationMatchStatus       @default(ACCEPTED)
+  acceptedAt        DateTime                            @default(now())
+  acceptedByUserId  String?
+  reversedAt        DateTime?
+  reverseReason     String?
+  createdAt         DateTime                            @default(now())
+  updatedAt         DateTime                            @updatedAt
+
+  @@index([tenantId, statementLineId])
+  @@index([tenantId, matchedEntityType, matchedEntityId])
+  @@index([tenantId, status, acceptedAt])
 }
 
 model PriceList {

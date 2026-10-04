@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   AccountingPeriodStatus,
+  BankReconciliationLineStatus,
+  BankReconciliationMatchedEntityType,
+  BankReconciliationMatchStatus,
+  BankStatementLineDirection,
+  BankStatementStatus,
   JournalSourceType,
   JournalStatus,
   JournalType,
@@ -13,7 +18,9 @@ import {
   CreateManualJournalDto,
   CreateManualJournalLineDto,
 } from './dto/create-manual-journal.dto';
+import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
 
 type LedgerReportDateRange = {
@@ -324,6 +331,170 @@ export class FinanceService {
     }
 
     return journal;
+  }
+
+  listBankStatements(context: TenantContext) {
+    return this.prisma.bankStatement.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.bankStatementInclude(),
+      orderBy: [{ periodEnd: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async getBankStatement(context: TenantContext, statementId: string) {
+    const statement = await this.prisma.bankStatement.findFirst({
+      where: { id: statementId, tenantId: context.tenantId },
+      include: this.bankStatementInclude(),
+    });
+
+    if (!statement) {
+      throw new NotFoundException('Bank statement not found for this tenant.');
+    }
+
+    return statement;
+  }
+
+  async createBankStatement(context: TenantContext, dto: CreateBankStatementDto) {
+    const periodStart = new Date(dto.periodStart);
+    const periodEnd = new Date(dto.periodEnd);
+    this.assertDateOrder(periodStart, periodEnd, 'Bank statement period end cannot be before start.');
+    const reference = dto.reference.toUpperCase();
+
+    return this.prisma.$transaction(async (tx) => {
+      const bankAccount = await tx.bankAccount.findFirst({
+        where: { id: dto.bankAccountId, tenantId: context.tenantId, isActive: true },
+      });
+
+      if (!bankAccount) {
+        throw new NotFoundException('Bank account not found for this tenant.');
+      }
+
+      const duplicateReference = await tx.bankStatement.findUnique({
+        where: {
+          tenantId_reference: {
+            tenantId: context.tenantId,
+            reference,
+          },
+        },
+      });
+
+      if (duplicateReference) {
+        throw new BadRequestException('Bank statement reference already exists for this tenant.');
+      }
+
+      const statement = await tx.bankStatement.create({
+        data: {
+          tenantId: context.tenantId,
+          bankAccountId: bankAccount.id,
+          reference,
+          periodStart,
+          periodEnd,
+          currencyCode: dto.currencyCode ?? bankAccount.currencyCode,
+          openingBalanceMinor: dto.openingBalanceMinor,
+          closingBalanceMinor: dto.closingBalanceMinor,
+          lines: {
+            create: dto.lines.map((line) => ({
+              tenantId: context.tenantId,
+              bankAccountId: bankAccount.id,
+              transactionDate: new Date(line.transactionDate),
+              direction: line.direction,
+              amountMinor: line.amountMinor,
+              description: line.description,
+              externalReference: line.externalReference,
+            })),
+          },
+        },
+        include: this.bankStatementInclude(),
+      });
+
+      await this.recordFinanceAudit(tx, context, statement.id, 'BANK_STATEMENT_IMPORTED', {
+        reference: statement.reference,
+        bankAccountId: bankAccount.id,
+        periodStart: statement.periodStart.toISOString(),
+        periodEnd: statement.periodEnd.toISOString(),
+        lineCount: statement.lines.length,
+      });
+
+      return statement;
+    });
+  }
+
+  async matchBankStatementLine(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    dto: MatchBankStatementLineDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const line = await tx.bankStatementLine.findFirst({
+          where: {
+            id: lineId,
+            tenantId: context.tenantId,
+            bankStatementId: statementId,
+          },
+          include: { bankStatement: true },
+        });
+
+        if (!line) {
+          throw new NotFoundException('Bank statement line not found for this tenant.');
+        }
+
+        if (line.bankStatement.status === BankStatementStatus.CANCELLED) {
+          throw new BadRequestException('Cancelled bank statements cannot be reconciled.');
+        }
+
+        const remainingLineAmount = line.amountMinor - line.matchedAmountMinor;
+        if (dto.amountMinor > remainingLineAmount) {
+          throw new BadRequestException('Match amount exceeds remaining bank statement line amount.');
+        }
+
+        await this.assertMatchablePayment(context, line, dto, tx);
+
+        const match = await tx.bankReconciliationMatch.create({
+          data: {
+            tenantId: context.tenantId,
+            statementLineId: line.id,
+            matchedEntityType: dto.matchedEntityType,
+            matchedEntityId: dto.matchedEntityId,
+            amountMinor: dto.amountMinor,
+            acceptedByUserId: context.userId,
+          },
+        });
+
+        const nextMatchedAmountMinor = line.matchedAmountMinor + dto.amountMinor;
+        const nextLineStatus =
+          nextMatchedAmountMinor === line.amountMinor
+            ? BankReconciliationLineStatus.MATCHED
+            : BankReconciliationLineStatus.PARTIALLY_MATCHED;
+
+        await tx.bankStatementLine.update({
+          where: { id: line.id },
+          data: {
+            matchedAmountMinor: nextMatchedAmountMinor,
+            status: nextLineStatus,
+          },
+        });
+
+        await this.refreshBankStatementStatus(context, line.bankStatementId, tx);
+
+        await this.recordFinanceAudit(tx, context, match.id, 'BANK_RECONCILIATION_MATCH_ACCEPTED', {
+          bankStatementId: line.bankStatementId,
+          bankStatementReference: line.bankStatement.reference,
+          statementLineId: line.id,
+          matchedEntityType: dto.matchedEntityType,
+          matchedEntityId: dto.matchedEntityId,
+          amountMinor: dto.amountMinor,
+          note: dto.note,
+        });
+
+        return tx.bankStatement.findFirstOrThrow({
+          where: { id: line.bankStatementId, tenantId: context.tenantId },
+          include: this.bankStatementInclude(),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async createManualJournal(context: TenantContext, dto: CreateManualJournalDto) {
@@ -1084,6 +1255,115 @@ export class FinanceService {
     return bankAccount.ledgerAccount;
   }
 
+  private async assertMatchablePayment(
+    context: TenantContext,
+    line: {
+      bankAccountId: string;
+      direction: BankStatementLineDirection;
+    },
+    dto: MatchBankStatementLineDto,
+    tx: Prisma.TransactionClient,
+  ) {
+    if (dto.matchedEntityType === BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT) {
+      if (line.direction !== BankStatementLineDirection.INFLOW) {
+        throw new BadRequestException('Customer payments can only match bank statement inflows.');
+      }
+
+      const payment = await tx.customerPayment.findFirst({
+        where: { id: dto.matchedEntityId, tenantId: context.tenantId },
+      });
+
+      if (!payment) {
+        throw new NotFoundException('Customer payment not found for this tenant.');
+      }
+
+      if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
+        throw new BadRequestException('Customer payment belongs to a different bank account.');
+      }
+
+      await this.assertEntityMatchAmountAvailable(
+        context,
+        BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        payment.id,
+        payment.amountMinor,
+        dto.amountMinor,
+        tx,
+      );
+      return;
+    }
+
+    if (line.direction !== BankStatementLineDirection.OUTFLOW) {
+      throw new BadRequestException('Supplier payments can only match bank statement outflows.');
+    }
+
+    const payment = await tx.supplierPayment.findFirst({
+      where: { id: dto.matchedEntityId, tenantId: context.tenantId },
+    });
+
+    if (!payment) {
+      throw new NotFoundException('Supplier payment not found for this tenant.');
+    }
+
+    if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
+      throw new BadRequestException('Supplier payment belongs to a different bank account.');
+    }
+
+    await this.assertEntityMatchAmountAvailable(
+      context,
+      BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+      payment.id,
+      payment.amountMinor,
+      dto.amountMinor,
+      tx,
+    );
+  }
+
+  private async assertEntityMatchAmountAvailable(
+    context: TenantContext,
+    matchedEntityType: BankReconciliationMatchedEntityType,
+    matchedEntityId: string,
+    sourceAmountMinor: number,
+    matchAmountMinor: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingMatches = await tx.bankReconciliationMatch.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        matchedEntityType,
+        matchedEntityId,
+        status: BankReconciliationMatchStatus.ACCEPTED,
+      },
+      _sum: { amountMinor: true },
+    });
+
+    const alreadyMatchedMinor = existingMatches._sum.amountMinor ?? 0;
+    if (alreadyMatchedMinor + matchAmountMinor > sourceAmountMinor) {
+      throw new BadRequestException('Match amount exceeds the remaining payment amount.');
+    }
+  }
+
+  private async refreshBankStatementStatus(
+    context: TenantContext,
+    statementId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const unmatchedCount = await tx.bankStatementLine.count({
+      where: {
+        tenantId: context.tenantId,
+        bankStatementId: statementId,
+        status: { not: BankReconciliationLineStatus.MATCHED },
+      },
+    });
+
+    await tx.bankStatement.update({
+      where: { id: statementId },
+      data: {
+        status:
+          unmatchedCount === 0 ? BankStatementStatus.RECONCILED : BankStatementStatus.IMPORTED,
+      },
+    });
+  }
+
   private assertBalancedJournal(
     lines: Array<{ debitMinor: number; creditMinor: number }>,
   ) {
@@ -1148,6 +1428,16 @@ export class FinanceService {
       postedByUser: { select: { id: true, email: true, displayName: true } },
       reversalOfJournal: true,
       lines: { include: { account: true, partner: true, product: true } },
+    };
+  }
+
+  private bankStatementInclude() {
+    return {
+      bankAccount: true,
+      lines: {
+        include: { matches: true },
+        orderBy: [{ transactionDate: 'asc' as const }, { createdAt: 'asc' as const }],
+      },
     };
   }
 

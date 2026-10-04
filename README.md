@@ -39,6 +39,7 @@ This is the first backend foundation. It includes:
 - Finance foundation for accounting periods, manual journals and balanced journal posting.
 - Finance reporting read models for trial balance and account ledger inspection.
 - Manual journal reversal with linked offsetting journals.
+- Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -173,6 +174,10 @@ npm run start:dev
 - `POST /api/finance/journals/:journalId/reverse` reverses a posted manual journal with an offsetting posted journal.
 - `GET /api/finance/reports/trial-balance` returns posted journal balances by account.
 - `GET /api/finance/accounts/:accountId/ledger` returns posted journal movements for one ledger account.
+- `GET /api/finance/bank-statements` lists imported bank statements and lines.
+- `GET /api/finance/bank-statements/:statementId` returns one bank statement with lines and matches.
+- `POST /api/finance/bank-statements` imports a bank statement with line items.
+- `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches` accepts a manual match to a customer or supplier payment.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
