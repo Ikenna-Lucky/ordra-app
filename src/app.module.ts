@@ -11,6 +11,7 @@ import { IdentityModule } from './identity/identity.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
+import { PurchasingModule } from './purchasing/purchasing.module';
 import { SalesModule } from './sales/sales.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
@@ -45,6 +46,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     MasterDataModule,
     InventoryModule,
     SalesModule,
+    PurchasingModule,
     AuditModule,
     IdempotencyModule,
   ],

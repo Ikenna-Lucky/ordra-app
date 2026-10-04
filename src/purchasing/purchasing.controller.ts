@@ -1,0 +1,123 @@
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
+import { AccessGuard } from '../access/access.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { tenantContextFromRequest } from '../tenancy/request-context';
+import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
+import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
+import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
+import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
+import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
+import { PurchasingService } from './purchasing.service';
+
+@UseGuards(AccessGuard)
+@Controller('purchasing')
+export class PurchasingController {
+  constructor(private readonly purchasing: PurchasingService) {}
+
+  @Get('orders')
+  @RequirePermission('purchasing.orders.read')
+  listOrders(@Req() request: Request) {
+    return this.purchasing.listOrders(tenantContextFromRequest(request));
+  }
+
+  @Get('orders/:orderId')
+  @RequirePermission('purchasing.orders.read')
+  getOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.purchasing.getOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Get('supplier-bills')
+  @RequirePermission('purchasing.orders.read')
+  listSupplierBills(@Req() request: Request) {
+    return this.purchasing.listSupplierBills(tenantContextFromRequest(request));
+  }
+
+  @Get('supplier-bills/:billId')
+  @RequirePermission('purchasing.orders.read')
+  getSupplierBill(@Req() request: Request, @Param('billId') billId: string) {
+    return this.purchasing.getSupplierBill(tenantContextFromRequest(request), billId);
+  }
+
+  @Post('orders')
+  @RequirePermission('purchasing.orders.manage')
+  createOrder(@Req() request: Request, @Body() dto: CreatePurchaseOrderDto) {
+    return this.purchasing.createOrder(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('orders/:orderId')
+  @RequirePermission('purchasing.orders.manage')
+  updateDraftOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: UpdatePurchaseOrderDto,
+  ) {
+    return this.purchasing.updateDraftOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/submit')
+  @RequirePermission('purchasing.orders.manage')
+  submitOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.purchasing.submitOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/cancel')
+  @RequirePermission('purchasing.orders.manage')
+  cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.purchasing.cancelOrder(tenantContextFromRequest(request), orderId);
+  }
+
+  @Post('orders/:orderId/approve')
+  @RequirePermission('purchasing.orders.approve')
+  approveOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.approveOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/reject')
+  @RequirePermission('purchasing.orders.approve')
+  rejectOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.rejectOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/return')
+  @RequirePermission('purchasing.orders.approve')
+  returnOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: DecidePurchaseOrderDto,
+  ) {
+    return this.purchasing.returnOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('orders/:orderId/receive')
+  @RequirePermission('inventory.manage')
+  receiveOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: ReceivePurchaseOrderDto,
+  ) {
+    return this.purchasing.receiveOrder(tenantContextFromRequest(request), orderId, dto);
+  }
+
+  @Post('receipts/:receiptId/bill')
+  @RequirePermission('finance.ledger.manage')
+  generateSupplierBillFromReceipt(
+    @Req() request: Request,
+    @Param('receiptId') receiptId: string,
+    @Body() dto: GenerateSupplierBillDto,
+  ) {
+    return this.purchasing.generateSupplierBillFromReceipt(
+      tenantContextFromRequest(request),
+      receiptId,
+      dto,
+    );
+  }
+}

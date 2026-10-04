@@ -48,6 +48,18 @@ export const ORDRA_PERMISSIONS = [
     description: 'Approve sales orders and commercial exceptions.',
   },
   {
+    key: 'purchasing.orders.read',
+    description: 'View purchase orders and supplier ordering state.',
+  },
+  {
+    key: 'purchasing.orders.manage',
+    description: 'Create and manage purchase orders.',
+  },
+  {
+    key: 'purchasing.orders.approve',
+    description: 'Approve purchase orders and purchasing exceptions.',
+  },
+  {
     key: 'finance.ledger.manage',
     description: 'Manage journals, postings, payments and finance controls.',
   },
