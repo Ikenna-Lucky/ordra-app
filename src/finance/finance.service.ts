@@ -6,13 +6,16 @@ import {
   BankReconciliationMatchStatus,
   BankStatementLineDirection,
   BankStatementStatus,
+  CustomerPaymentStatus,
   JournalSourceType,
   JournalStatus,
   JournalType,
   Prisma,
+  SupplierPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import {
   CreateManualJournalDto,
@@ -353,6 +356,52 @@ export class FinanceService {
     }
 
     return statement;
+  }
+
+  async getBankStatementLineSuggestions(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    query: BankMatchSuggestionQueryDto,
+  ) {
+    const line = await this.prisma.bankStatementLine.findFirst({
+      where: {
+        id: lineId,
+        tenantId: context.tenantId,
+        bankStatementId: statementId,
+      },
+      include: { bankStatement: true },
+    });
+
+    if (!line) {
+      throw new NotFoundException('Bank statement line not found for this tenant.');
+    }
+
+    if (line.bankStatement.status === BankStatementStatus.CANCELLED) {
+      throw new BadRequestException('Cancelled bank statements cannot receive match suggestions.');
+    }
+
+    const remainingAmountMinor = line.amountMinor - line.matchedAmountMinor;
+    if (remainingAmountMinor <= 0) {
+      return { statementLineId: line.id, remainingAmountMinor, suggestions: [] };
+    }
+
+    const toleranceDays = query.toleranceDays ?? 7;
+    const dateWindow = this.dateWindow(line.transactionDate, toleranceDays);
+
+    // Suggestions stay conservative: exact amount, same bank account and nearby transaction date.
+    const suggestions =
+      line.direction === BankStatementLineDirection.INFLOW
+        ? await this.getCustomerPaymentSuggestions(context, line, remainingAmountMinor, dateWindow)
+        : await this.getSupplierPaymentSuggestions(context, line, remainingAmountMinor, dateWindow);
+
+    return {
+      statementLineId: line.id,
+      direction: line.direction,
+      remainingAmountMinor,
+      toleranceDays,
+      suggestions,
+    };
   }
 
   async createBankStatement(context: TenantContext, dto: CreateBankStatementDto) {
@@ -1396,6 +1445,118 @@ export class FinanceService {
     );
   }
 
+  private async getCustomerPaymentSuggestions(
+    context: TenantContext,
+    line: { bankAccountId: string; transactionDate: Date },
+    remainingAmountMinor: number,
+    dateWindow: Prisma.DateTimeFilter,
+  ) {
+    const payments = await this.prisma.customerPayment.findMany({
+      where: {
+        tenantId: context.tenantId,
+        bankAccountId: line.bankAccountId,
+        amountMinor: remainingAmountMinor,
+        status: CustomerPaymentStatus.RECORDED,
+        paymentDate: dateWindow,
+      },
+      include: { customer: true },
+      orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+      take: 10,
+    });
+
+    const suggestions = [];
+    for (const payment of payments) {
+      const alreadyMatchedMinor = await this.matchedAmountForEntity(
+        context,
+        BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        payment.id,
+      );
+
+      const remainingPaymentAmountMinor = payment.amountMinor - alreadyMatchedMinor;
+      if (remainingPaymentAmountMinor !== remainingAmountMinor) {
+        continue;
+      }
+
+      suggestions.push({
+        matchedEntityType: BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        matchedEntityId: payment.id,
+        reference: payment.reference,
+        partnerName: payment.customer.name,
+        paymentDate: payment.paymentDate,
+        amountMinor: payment.amountMinor,
+        remainingPaymentAmountMinor,
+        score: this.suggestionScore(line.transactionDate, payment.paymentDate),
+      });
+    }
+
+    return suggestions;
+  }
+
+  private async getSupplierPaymentSuggestions(
+    context: TenantContext,
+    line: { bankAccountId: string; transactionDate: Date },
+    remainingAmountMinor: number,
+    dateWindow: Prisma.DateTimeFilter,
+  ) {
+    const payments = await this.prisma.supplierPayment.findMany({
+      where: {
+        tenantId: context.tenantId,
+        bankAccountId: line.bankAccountId,
+        amountMinor: remainingAmountMinor,
+        status: SupplierPaymentStatus.RECORDED,
+        paymentDate: dateWindow,
+      },
+      include: { supplier: true },
+      orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+      take: 10,
+    });
+
+    const suggestions = [];
+    for (const payment of payments) {
+      const alreadyMatchedMinor = await this.matchedAmountForEntity(
+        context,
+        BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+        payment.id,
+      );
+
+      const remainingPaymentAmountMinor = payment.amountMinor - alreadyMatchedMinor;
+      if (remainingPaymentAmountMinor !== remainingAmountMinor) {
+        continue;
+      }
+
+      suggestions.push({
+        matchedEntityType: BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+        matchedEntityId: payment.id,
+        reference: payment.reference,
+        partnerName: payment.supplier.name,
+        paymentDate: payment.paymentDate,
+        amountMinor: payment.amountMinor,
+        remainingPaymentAmountMinor,
+        score: this.suggestionScore(line.transactionDate, payment.paymentDate),
+      });
+    }
+
+    return suggestions;
+  }
+
+  private async matchedAmountForEntity(
+    context: TenantContext,
+    matchedEntityType: BankReconciliationMatchedEntityType,
+    matchedEntityId: string,
+  ) {
+    const existingMatches = await this.prisma.bankReconciliationMatch.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        matchedEntityType,
+        matchedEntityId,
+        status: BankReconciliationMatchStatus.ACCEPTED,
+      },
+      _sum: { amountMinor: true },
+    });
+
+    return existingMatches._sum.amountMinor ?? 0;
+  }
+
   private async assertEntityMatchAmountAvailable(
     context: TenantContext,
     matchedEntityType: BankReconciliationMatchedEntityType,
@@ -1452,6 +1613,35 @@ export class FinanceService {
     }
 
     return BankReconciliationLineStatus.PARTIALLY_MATCHED;
+  }
+
+  private dateWindow(centerDate: Date, toleranceDays: number): Prisma.DateTimeFilter {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+
+    return {
+      gte: new Date(centerDate.getTime() - toleranceDays * millisecondsPerDay),
+      lte: new Date(centerDate.getTime() + toleranceDays * millisecondsPerDay),
+    };
+  }
+
+  private suggestionScore(statementDate: Date, paymentDate: Date) {
+    return Math.max(0, 100 - this.daysBetween(statementDate, paymentDate) * 5);
+  }
+
+  private daysBetween(startDate: Date, endDate: Date) {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+    const startUtc = Date.UTC(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth(),
+      startDate.getUTCDate(),
+    );
+    const endUtc = Date.UTC(
+      endDate.getUTCFullYear(),
+      endDate.getUTCMonth(),
+      endDate.getUTCDate(),
+    );
+
+    return Math.abs(Math.floor((endUtc - startUtc) / millisecondsPerDay));
   }
 
   private assertBalancedJournal(

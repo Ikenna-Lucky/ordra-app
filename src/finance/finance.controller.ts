@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
+import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
@@ -94,6 +95,22 @@ export class FinanceController {
       statementId,
       lineId,
       dto,
+    );
+  }
+
+  @Get('bank-statements/:statementId/lines/:lineId/suggestions')
+  @RequirePermission('finance.ledger.read')
+  getBankStatementLineSuggestions(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Query() query: BankMatchSuggestionQueryDto,
+  ) {
+    return this.finance.getBankStatementLineSuggestions(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      query,
     );
   }
 
