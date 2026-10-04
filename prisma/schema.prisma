@@ -109,6 +109,44 @@ enum BankReconciliationMatchedEntityType {
   SUPPLIER_PAYMENT
 }
 
+enum StoredFileVisibility {
+  PRIVATE
+  TENANT_PRIVATE
+  EXPORT
+  DOCUMENT
+}
+
+enum BackgroundJobType {
+  IMPORT
+  EXPORT
+  REPORT
+  EMAIL
+  DOCUMENT_RENDER
+  CLEANUP
+}
+
+enum BackgroundJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ExportType {
+  REPORT
+  RECORDS
+  TENANT_EXPORT
+}
+
+enum ExportJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -343,6 +381,9 @@ model Tenant {
   bankStatements              BankStatement[]
   bankStatementLines          BankStatementLine[]
   bankReconciliationMatches   BankReconciliationMatch[]
+  storedFiles                 StoredFile[]
+  backgroundJobs              BackgroundJob[]
+  exportJobs                  ExportJob[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -450,6 +491,8 @@ model User {
   approvedReturns             Return[]                     @relation("ApprovedReturns")
   lockedAccountingPeriods     AccountingPeriod[]           @relation("LockedAccountingPeriods")
   postedJournals              Journal[]                    @relation("PostedJournals")
+  createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
+  createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
 }
 
 model Membership {
@@ -897,6 +940,70 @@ model BankReconciliationMatch {
   @@index([tenantId, statementLineId])
   @@index([tenantId, matchedEntityType, matchedEntityId])
   @@index([tenantId, status, acceptedAt])
+}
+
+model StoredFile {
+  id              String               @id @default(uuid())
+  tenantId        String?
+  tenant          Tenant?              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  storageKey      String
+  fileName        String
+  mimeType        String
+  sizeBytes       Int
+  checksum        String?
+  visibility      StoredFileVisibility @default(PRIVATE)
+  createdByUserId String?
+  createdByUser   User?                @relation("CreatedStoredFiles", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  exportJobs      ExportJob[]
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@unique([storageKey])
+  @@index([tenantId, visibility, createdAt])
+  @@index([tenantId, fileName])
+}
+
+model BackgroundJob {
+  id              String              @id @default(uuid())
+  tenantId        String?
+  tenant          Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  jobType         BackgroundJobType
+  status          BackgroundJobStatus @default(QUEUED)
+  progressPercent Int?
+  payloadJson     Json?
+  resultJson      Json?
+  errorMessage    String?
+  createdByUserId String?
+  createdByUser   User?               @relation("CreatedBackgroundJobs", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  exportJobs      ExportJob[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([tenantId, jobType, status, createdAt])
+  @@index([tenantId, createdByUserId, createdAt])
+}
+
+model ExportJob {
+  id          String          @id @default(uuid())
+  tenantId    String
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  exportType  ExportType
+  subject     String
+  filtersJson Json?
+  status      ExportJobStatus @default(QUEUED)
+  fileId      String?
+  file        StoredFile?      @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  expiresAt   DateTime?
+  jobId       String
+  job         BackgroundJob    @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([tenantId, exportType, status, createdAt])
+  @@index([tenantId, jobId])
+  @@index([tenantId, fileId])
 }
 
 model PriceList {

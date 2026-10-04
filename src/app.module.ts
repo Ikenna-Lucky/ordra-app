@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
 import { appConfigValidation } from './config/app-config.validation';
 import { DatabaseModule } from './database/database.module';
+import { ExportsModule } from './exports/exports.module';
 import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
@@ -49,6 +50,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     SalesModule,
     PurchasingModule,
     FinanceModule,
+    ExportsModule,
     AuditModule,
     IdempotencyModule,
   ],

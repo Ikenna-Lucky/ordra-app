@@ -67,6 +67,10 @@ export const ORDRA_PERMISSIONS = [
     key: 'finance.ledger.manage',
     description: 'Manage journals, postings, payments and finance controls.',
   },
+  {
+    key: 'exports.manage',
+    description: 'Request and inspect tenant report and record exports.',
+  },
 ] as const;
 
 export type OrdraPermissionKey = (typeof ORDRA_PERMISSIONS)[number]['key'];
