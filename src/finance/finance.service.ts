@@ -37,6 +37,16 @@ type CustomerPaymentJournalInput = {
   paymentDate: Date;
   amountMinor: number;
 };
+type SupplierBillJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  supplierId: string;
+  billDate: Date;
+  subtotalMinor: number;
+  taxTotalMinor: number;
+  grandTotalMinor: number;
+};
 
 @Injectable()
 export class FinanceService {
@@ -567,6 +577,99 @@ export class FinanceService {
         postedAt: new Date(),
         postedByUserId: context.userId,
         memo: `Customer payment posting for ${payment.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
+  async createPostedSupplierBillJournal(
+    context: TenantContext,
+    bill: SupplierBillJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.BILL,
+        sourceId: bill.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Supplier bill already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, bill.billDate, tx);
+    const purchasesAccount = await this.findPostingAccountByCode(
+      context,
+      '5000',
+      'Purchases or expense account 5000 is required before supplier bill posting.',
+      tx,
+    );
+    const accountsPayableAccount = await this.findPostingAccountByCode(
+      context,
+      '2000',
+      'Accounts payable account 2000 is required before supplier bill posting.',
+      tx,
+    );
+    const inputVatAccount =
+      bill.taxTotalMinor > 0
+        ? await this.findPostingAccountByCode(
+            context,
+            '1200',
+            'Input VAT account 1200 is required before posting taxed supplier bills.',
+            tx,
+          )
+        : undefined;
+
+    // Supplier bill posting creates the payable only; stock quantity already moved at receipt.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: purchasesAccount.id,
+        debitMinor: bill.subtotalMinor,
+        creditMinor: 0,
+        partnerId: bill.supplierId,
+        memo: `Purchases for supplier bill ${bill.reference}`,
+      },
+      ...(bill.taxTotalMinor > 0 && inputVatAccount
+        ? [
+            {
+              tenantId: context.tenantId,
+              accountId: inputVatAccount.id,
+              debitMinor: bill.taxTotalMinor,
+              creditMinor: 0,
+              partnerId: bill.supplierId,
+              memo: `Input VAT for supplier bill ${bill.reference}`,
+            },
+          ]
+        : []),
+      {
+        tenantId: context.tenantId,
+        accountId: accountsPayableAccount.id,
+        debitMinor: 0,
+        creditMinor: bill.grandTotalMinor,
+        partnerId: bill.supplierId,
+        memo: `Payable for supplier bill ${bill.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-BILL-${bill.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.BILL,
+        sourceId: bill.id,
+        journalDate: bill.billDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Supplier bill posting for ${bill.reference}`,
         lines: { create: lines },
       },
       include: this.journalInclude(),

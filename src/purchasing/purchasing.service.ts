@@ -12,6 +12,7 @@ import {
   StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
+import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import {
   CreatePurchaseOrderDto,
@@ -41,7 +42,10 @@ const DECIMAL_ZERO = new Prisma.Decimal(0);
 
 @Injectable()
 export class PurchasingService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly finance: FinanceService,
+  ) {}
 
   async getPurchasingControlSummary(
     context: TenantContext,
@@ -339,10 +343,23 @@ export class PurchasingService {
         }
 
         if (bill.status === SupplierBillStatus.POSTED) {
-          return tx.supplierBill.findFirstOrThrow({
+          const postedBill = await tx.supplierBill.findFirstOrThrow({
             where: { id: bill.id, tenantId: context.tenantId },
             include: this.supplierBillInclude(),
           });
+          const journal = await tx.journal.findFirst({
+            where: {
+              tenantId: context.tenantId,
+              sourceType: 'BILL',
+              sourceId: bill.id,
+            },
+            include: {
+              period: true,
+              lines: { include: { account: true, partner: true, product: true } },
+            },
+          });
+
+          return { supplierBill: postedBill, journal };
         }
 
         if (bill.status !== SupplierBillStatus.DRAFT) {
@@ -358,6 +375,9 @@ export class PurchasingService {
         }
 
         this.assertPostingDateOrder(bill.billDate, postedAt);
+
+        // Posting the supplier bill and payable journal together keeps AP reports ledger-backed.
+        const journal = await this.finance.createPostedSupplierBillJournal(context, bill, tx);
 
         const updateResult = await tx.supplierBill.updateMany({
           where: { id: bill.id, tenantId: context.tenantId, status: SupplierBillStatus.DRAFT },
@@ -383,11 +403,12 @@ export class PurchasingService {
           supplierId: bill.supplierId,
           postedAt: postedAt.toISOString(),
           grandTotalMinor: bill.grandTotalMinor,
+          journalId: journal.id,
+          journalReference: journal.reference,
           note: dto.note,
-          ledgerPostingDeferred: true,
         });
 
-        return postedBill;
+        return { supplierBill: postedBill, journal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
