@@ -6,6 +6,7 @@ import {
   PurchaseOrderApprovalStatus,
   PurchaseOrderStatus,
   PurchaseReceiptStatus,
+  SupplierBillStatus,
   StockMovementType,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -16,6 +17,7 @@ import {
 } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
+import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 
@@ -71,6 +73,75 @@ export class PurchasingService {
     }
 
     return bill;
+  }
+
+  async postSupplierBill(context: TenantContext, billId: string, dto: PostSupplierBillDto) {
+    const postedAt = dto.postedAt ? new Date(dto.postedAt) : new Date();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const bill = await tx.supplierBill.findFirst({
+          where: { id: billId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
+
+        if (!bill) {
+          throw new NotFoundException('Supplier bill not found for this tenant.');
+        }
+
+        if (bill.status === SupplierBillStatus.POSTED) {
+          return tx.supplierBill.findFirstOrThrow({
+            where: { id: bill.id, tenantId: context.tenantId },
+            include: this.supplierBillInclude(),
+          });
+        }
+
+        if (bill.status !== SupplierBillStatus.DRAFT) {
+          throw new BadRequestException('Only draft supplier bills can be posted.');
+        }
+
+        if (bill.lines.length === 0) {
+          throw new BadRequestException('Supplier bill must have at least one line before posting.');
+        }
+
+        if (bill.grandTotalMinor <= 0 || bill.outstandingMinor !== bill.grandTotalMinor) {
+          throw new BadRequestException('Supplier bill totals are not ready for posting.');
+        }
+
+        this.assertPostingDateOrder(bill.billDate, postedAt);
+
+        const updateResult = await tx.supplierBill.updateMany({
+          where: { id: bill.id, tenantId: context.tenantId, status: SupplierBillStatus.DRAFT },
+          data: {
+            status: SupplierBillStatus.POSTED,
+            postedAt,
+          },
+        });
+
+        if (updateResult.count !== 1) {
+          throw new BadRequestException('Supplier bill changed while posting. Please retry.');
+        }
+
+        const postedBill = await tx.supplierBill.findFirstOrThrow({
+          where: { id: bill.id, tenantId: context.tenantId },
+          include: this.supplierBillInclude(),
+        });
+
+        await this.recordSupplierBillAudit(tx, context, bill.id, 'SUPPLIER_BILL_POSTED', {
+          reference: bill.reference,
+          purchaseReceiptId: bill.purchaseReceiptId,
+          purchaseOrderId: bill.purchaseOrderId,
+          supplierId: bill.supplierId,
+          postedAt: postedAt.toISOString(),
+          grandTotalMinor: bill.grandTotalMinor,
+          note: dto.note,
+          ledgerPostingDeferred: true,
+        });
+
+        return postedBill;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async createOrder(context: TenantContext, dto: CreatePurchaseOrderDto) {
@@ -927,6 +998,12 @@ export class PurchasingService {
   private assertBillDateOrder(billDate: Date, dueDate: Date) {
     if (dueDate < billDate) {
       throw new BadRequestException('Due date cannot be before bill date.');
+    }
+  }
+
+  private assertPostingDateOrder(billDate: Date, postedAt: Date) {
+    if (postedAt < billDate) {
+      throw new BadRequestException('Posting date cannot be before bill date.');
     }
   }
 }

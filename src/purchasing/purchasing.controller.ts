@@ -6,6 +6,7 @@ import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
 import { GenerateSupplierBillDto } from './dto/generate-supplier-bill.dto';
+import { PostSupplierBillDto } from './dto/post-supplier-bill.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
 import { PurchasingService } from './purchasing.service';
@@ -37,6 +38,16 @@ export class PurchasingController {
   @RequirePermission('purchasing.orders.read')
   getSupplierBill(@Req() request: Request, @Param('billId') billId: string) {
     return this.purchasing.getSupplierBill(tenantContextFromRequest(request), billId);
+  }
+
+  @Post('supplier-bills/:billId/post')
+  @RequirePermission('finance.ledger.manage')
+  postSupplierBill(
+    @Req() request: Request,
+    @Param('billId') billId: string,
+    @Body() dto: PostSupplierBillDto,
+  ) {
+    return this.purchasing.postSupplierBill(tenantContextFromRequest(request), billId, dto);
   }
 
   @Post('orders')

@@ -33,6 +33,7 @@ This is the first backend foundation. It includes:
 - Purchase order approval decisions with append-only approval event history.
 - Purchase goods receipt posting with stock balance updates and movement history.
 - Draft supplier bill generation from posted goods receipts without additional stock movement.
+- Supplier bill posting from draft to posted payable state with audit history.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -142,6 +143,7 @@ npm run start:dev
 - `POST /api/purchasing/orders/:orderId/receive` posts a goods receipt for an approved purchase order.
 - `GET /api/purchasing/supplier-bills` lists supplier bills with supplier, order, receipt and lines.
 - `GET /api/purchasing/supplier-bills/:billId` returns a supplier bill detail.
+- `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill.
 - `POST /api/purchasing/receipts/:receiptId/bill` generates a draft supplier bill from a posted goods receipt.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
