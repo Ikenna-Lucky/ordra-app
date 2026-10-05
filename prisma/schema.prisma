@@ -205,6 +205,14 @@ enum SavedReportStatus {
   ARCHIVED
 }
 
+enum ReportSnapshotStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -448,6 +456,7 @@ model Tenant {
   notifications               Notification[]
   notificationPreferences     NotificationPreference[]
   savedReports                SavedReport[]
+  reportSnapshots             ReportSnapshot[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -562,6 +571,7 @@ model User {
   notifications               Notification[]                @relation("UserNotifications")
   notificationPreferences     NotificationPreference[]       @relation("UserNotificationPreferences")
   createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
+  requestedReportSnapshots    ReportSnapshot[]              @relation("RequestedReportSnapshots")
 }
 
 model Membership {
@@ -1025,6 +1035,7 @@ model StoredFile {
   createdByUser   User?                @relation("CreatedStoredFiles", fields: [createdByUserId], references: [id], onDelete: SetNull)
   exportJobs      ExportJob[]
   documentRenders DocumentRender[]
+  reportSnapshots ReportSnapshot[]
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
 
@@ -1050,6 +1061,7 @@ model BackgroundJob {
   exportJobs      ExportJob[]
   emailDispatches EmailDispatch[]
   documentRenders DocumentRender[]
+  reportSnapshots ReportSnapshot[]
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
@@ -1196,6 +1208,7 @@ model SavedReport {
   isShared        Boolean           @default(false)
   createdByUserId String?
   createdByUser   User?             @relation("CreatedSavedReports", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  snapshots       ReportSnapshot[]
   archivedAt      DateTime?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -1203,6 +1216,33 @@ model SavedReport {
   @@index([tenantId, name])
   @@index([tenantId, reportKey, status, createdAt])
   @@index([tenantId, createdByUserId, status])
+}
+
+model ReportSnapshot {
+  id                String               @id @default(uuid())
+  tenantId          String
+  tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  savedReportId     String
+  savedReport       SavedReport          @relation(fields: [savedReportId], references: [id], onDelete: Restrict)
+  reportKey         SavedReportKey
+  filtersJson       Json                 @default("{}")
+  status            ReportSnapshotStatus @default(QUEUED)
+  fileId            String?
+  file              StoredFile?          @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  jobId             String
+  job               BackgroundJob        @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  requestedByUserId String?
+  requestedByUser   User?                @relation("RequestedReportSnapshots", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  generatedAt       DateTime?
+  expiresAt         DateTime?
+  errorMessage      String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([tenantId, savedReportId, createdAt])
+  @@index([tenantId, reportKey, status, createdAt])
+  @@index([tenantId, jobId])
+  @@index([tenantId, fileId])
 }
 
 model PriceList {

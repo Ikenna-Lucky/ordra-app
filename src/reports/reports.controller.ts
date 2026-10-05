@@ -4,6 +4,7 @@ import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateSavedReportDto } from './dto/create-saved-report.dto';
+import { RequestReportSnapshotDto } from './dto/request-report-snapshot.dto';
 import { UpdateSavedReportDto } from './dto/update-saved-report.dto';
 import { ReportsService } from './reports.service';
 
@@ -48,5 +49,31 @@ export class ReportsController {
   @RequirePermission('reports.manage')
   archiveSavedReport(@Req() request: Request, @Param('savedReportId') savedReportId: string) {
     return this.reports.archiveSavedReport(tenantContextFromRequest(request), savedReportId);
+  }
+
+  @Get('saved/:savedReportId/snapshots')
+  @RequirePermission('reports.read')
+  listReportSnapshots(@Req() request: Request, @Param('savedReportId') savedReportId: string) {
+    return this.reports.listReportSnapshots(tenantContextFromRequest(request), savedReportId);
+  }
+
+  @Post('saved/:savedReportId/snapshots')
+  @RequirePermission('reports.manage')
+  requestReportSnapshot(
+    @Req() request: Request,
+    @Param('savedReportId') savedReportId: string,
+    @Body() dto: RequestReportSnapshotDto,
+  ) {
+    return this.reports.requestReportSnapshot(
+      tenantContextFromRequest(request),
+      savedReportId,
+      dto,
+    );
+  }
+
+  @Get('snapshots/:snapshotId')
+  @RequirePermission('reports.read')
+  getReportSnapshot(@Req() request: Request, @Param('snapshotId') snapshotId: string) {
+    return this.reports.getReportSnapshot(tenantContextFromRequest(request), snapshotId);
   }
 }

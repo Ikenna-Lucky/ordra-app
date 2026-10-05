@@ -47,6 +47,7 @@ This is the first backend foundation. It includes:
 - Notification centre foundation for approval prompts, job updates and operational alerts.
 - Notification preference foundation for per-user in-app and email channel choices.
 - Saved report definition foundation for reusable report views and future schedules.
+- Report snapshot foundation with queued background job tracking for generated report outputs.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -211,6 +212,9 @@ npm run start:dev
 - `POST /api/reports/saved` creates a saved report definition.
 - `PATCH /api/reports/saved/:savedReportId` updates a saved report definition.
 - `POST /api/reports/saved/:savedReportId/archive` archives a saved report definition without deleting history.
+- `GET /api/reports/saved/:savedReportId/snapshots` lists snapshots requested from one saved report.
+- `POST /api/reports/saved/:savedReportId/snapshots` queues a report snapshot job from one saved report.
+- `GET /api/reports/snapshots/:snapshotId` returns one tenant report snapshot job.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 
