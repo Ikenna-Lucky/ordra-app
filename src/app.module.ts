@@ -6,13 +6,18 @@ import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
 import { appConfigValidation } from './config/app-config.validation';
 import { DatabaseModule } from './database/database.module';
+import { DocumentRendersModule } from './document-renders/document-renders.module';
+import { EmailDispatchModule } from './email-dispatch/email-dispatch.module';
+import { ExportsModule } from './exports/exports.module';
 import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
+import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
@@ -49,6 +54,11 @@ import { TenancyModule } from './tenancy/tenancy.module';
     SalesModule,
     PurchasingModule,
     FinanceModule,
+    DocumentRendersModule,
+    EmailDispatchModule,
+    ExportsModule,
+    NotificationsModule,
+    ReportsModule,
     AuditModule,
     IdempotencyModule,
   ],

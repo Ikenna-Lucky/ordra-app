@@ -38,8 +38,20 @@ This is the first backend foundation. It includes:
 - Purchasing reporting read models for control summary, payables aging and purchasing exceptions.
 - Finance foundation for accounting periods, manual journals and balanced journal posting.
 - Finance reporting read models for trial balance and account ledger inspection.
+- Manual journal reversal with linked offsetting journals.
+- Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
+- Document render foundation with queued background job tracking for operational PDFs and files.
+- Document template foundation for tenant-owned printable document layouts and defaults.
+- Email dispatch foundation with queued background job tracking for provider delivery.
+- Export job foundation with queued background job tracking for report and record exports.
+- Notification centre foundation for approval prompts, job updates and operational alerts.
+- Notification preference foundation for per-user in-app and email channel choices.
+- Saved report definition foundation for reusable report views and future schedules.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
+- Customer credit note posting to balanced sales returns, tax and receivables journals.
+- Supplier bill posting to balanced purchases, input VAT and payables journals.
+- Supplier payment posting to balanced payables and cash/bank journals.
 - Audit event foundation.
 - Idempotency key foundation.
 - Health endpoint at `GET /api/health`.
@@ -127,6 +139,7 @@ npm run start:dev
 - `POST /api/sales/dispatches/:dispatchId/invoice` generates a draft invoice from a posted dispatch.
 - `GET /api/sales/credit-notes` lists customer credit notes.
 - `GET /api/sales/credit-notes/:creditNoteId` returns a customer credit note detail.
+- `POST /api/sales/credit-notes/:creditNoteId/post` posts a draft customer credit note and creates its receivables reduction journal.
 - `GET /api/sales/payments` lists customer payments.
 - `GET /api/sales/payments/:paymentId` returns a customer payment detail.
 - `POST /api/sales/invoices/:invoiceId/payments` records a customer payment against a posted invoice and creates its receipt journal.
@@ -155,8 +168,8 @@ npm run start:dev
 - `GET /api/purchasing/supplier-bills/:billId` returns a supplier bill detail.
 - `GET /api/purchasing/payments` lists supplier payments.
 - `GET /api/purchasing/payments/:paymentId` returns a supplier payment detail.
-- `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill.
-- `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill.
+- `POST /api/purchasing/supplier-bills/:billId/post` posts a draft supplier bill and creates its payable journal.
+- `POST /api/purchasing/supplier-bills/:billId/payments` records a supplier payment against a posted bill and creates its payment journal.
 - `POST /api/purchasing/receipts/:receiptId/bill` generates a draft supplier bill from a posted goods receipt.
 - `GET /api/finance/periods` lists accounting periods.
 - `POST /api/finance/periods` creates an accounting period.
@@ -165,8 +178,39 @@ npm run start:dev
 - `GET /api/finance/journals/:journalId` returns a journal detail.
 - `POST /api/finance/journals/manual` creates a balanced draft manual journal.
 - `POST /api/finance/journals/:journalId/post` posts a balanced draft journal.
+- `POST /api/finance/journals/:journalId/reverse` reverses a posted manual journal with an offsetting posted journal.
 - `GET /api/finance/reports/trial-balance` returns posted journal balances by account.
 - `GET /api/finance/accounts/:accountId/ledger` returns posted journal movements for one ledger account.
+- `GET /api/finance/bank-statements` lists imported bank statements and lines.
+- `GET /api/finance/bank-statements/:statementId` returns one bank statement with lines and matches.
+- `POST /api/finance/bank-statements` imports a bank statement with line items.
+- `GET /api/finance/bank-statements/:statementId/lines/:lineId/suggestions` returns conservative customer/supplier payment match suggestions.
+- `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches` accepts a manual match to a customer or supplier payment.
+- `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse` reverses an accepted reconciliation match.
+- `GET /api/document-renders` lists tenant document render jobs with their background job and file metadata.
+- `GET /api/document-renders/templates/list` lists active tenant document templates.
+- `POST /api/document-renders/templates` creates a tenant document template.
+- `PATCH /api/document-renders/templates/:templateId` updates a tenant document template.
+- `POST /api/document-renders/templates/:templateId/archive` archives a tenant document template.
+- `GET /api/document-renders/:renderId` returns one tenant document render job.
+- `POST /api/document-renders` queues a tenant document render for later worker processing.
+- `GET /api/email-dispatches` lists tenant email dispatch jobs.
+- `GET /api/email-dispatches/:emailDispatchId` returns one tenant email dispatch job.
+- `POST /api/email-dispatches` queues a tenant email dispatch job for later worker processing.
+- `GET /api/exports` lists tenant export jobs with their background job and file metadata.
+- `GET /api/exports/:exportJobId` returns one tenant export job.
+- `POST /api/exports` queues a tenant export job for later worker processing.
+- `GET /api/notifications` lists the current user's tenant notifications.
+- `GET /api/notifications/unread-count` returns the current user's unread notification count.
+- `GET /api/notifications/preferences` lists the current user's notification channel preferences.
+- `POST /api/notifications/preferences` creates or updates one current-user notification preference.
+- `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
+- `POST /api/notifications/read-all` marks all current-user notifications as read.
+- `GET /api/reports/saved` lists active saved report definitions.
+- `GET /api/reports/saved/:savedReportId` returns one active saved report definition.
+- `POST /api/reports/saved` creates a saved report definition.
+- `PATCH /api/reports/saved/:savedReportId` updates a saved report definition.
+- `POST /api/reports/saved/:savedReportId/archive` archives a saved report definition without deleting history.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

@@ -1,19 +1,31 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   AccountingPeriodStatus,
+  BankReconciliationLineStatus,
+  BankReconciliationMatchedEntityType,
+  BankReconciliationMatchStatus,
+  BankStatementLineDirection,
+  BankStatementStatus,
+  CustomerPaymentStatus,
   JournalSourceType,
   JournalStatus,
   JournalType,
   Prisma,
+  SupplierPaymentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import {
   CreateManualJournalDto,
   CreateManualJournalLineDto,
 } from './dto/create-manual-journal.dto';
+import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
+import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
+import { ReverseJournalDto } from './dto/reverse-journal.dto';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -33,6 +45,35 @@ type CustomerPaymentJournalInput = {
   tenantId: string;
   reference: string;
   customerId: string;
+  bankAccountId: string | null;
+  paymentDate: Date;
+  amountMinor: number;
+};
+type CreditNoteJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  customerId: string;
+  creditNoteDate: Date;
+  subtotalMinor: number;
+  taxTotalMinor: number;
+  grandTotalMinor: number;
+};
+type SupplierBillJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  supplierId: string;
+  billDate: Date;
+  subtotalMinor: number;
+  taxTotalMinor: number;
+  grandTotalMinor: number;
+};
+type SupplierPaymentJournalInput = {
+  id: string;
+  tenantId: string;
+  reference: string;
+  supplierId: string;
   bankAccountId: string | null;
   paymentDate: Date;
   amountMinor: number;
@@ -296,6 +337,293 @@ export class FinanceService {
     return journal;
   }
 
+  listBankStatements(context: TenantContext) {
+    return this.prisma.bankStatement.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.bankStatementInclude(),
+      orderBy: [{ periodEnd: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async getBankStatement(context: TenantContext, statementId: string) {
+    const statement = await this.prisma.bankStatement.findFirst({
+      where: { id: statementId, tenantId: context.tenantId },
+      include: this.bankStatementInclude(),
+    });
+
+    if (!statement) {
+      throw new NotFoundException('Bank statement not found for this tenant.');
+    }
+
+    return statement;
+  }
+
+  async getBankStatementLineSuggestions(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    query: BankMatchSuggestionQueryDto,
+  ) {
+    const line = await this.prisma.bankStatementLine.findFirst({
+      where: {
+        id: lineId,
+        tenantId: context.tenantId,
+        bankStatementId: statementId,
+      },
+      include: { bankStatement: true },
+    });
+
+    if (!line) {
+      throw new NotFoundException('Bank statement line not found for this tenant.');
+    }
+
+    if (line.bankStatement.status === BankStatementStatus.CANCELLED) {
+      throw new BadRequestException('Cancelled bank statements cannot receive match suggestions.');
+    }
+
+    const remainingAmountMinor = line.amountMinor - line.matchedAmountMinor;
+    if (remainingAmountMinor <= 0) {
+      return { statementLineId: line.id, remainingAmountMinor, suggestions: [] };
+    }
+
+    const toleranceDays = query.toleranceDays ?? 7;
+    const dateWindow = this.dateWindow(line.transactionDate, toleranceDays);
+
+    // Suggestions stay conservative: exact amount, same bank account and nearby transaction date.
+    const suggestions =
+      line.direction === BankStatementLineDirection.INFLOW
+        ? await this.getCustomerPaymentSuggestions(context, line, remainingAmountMinor, dateWindow)
+        : await this.getSupplierPaymentSuggestions(context, line, remainingAmountMinor, dateWindow);
+
+    return {
+      statementLineId: line.id,
+      direction: line.direction,
+      remainingAmountMinor,
+      toleranceDays,
+      suggestions,
+    };
+  }
+
+  async createBankStatement(context: TenantContext, dto: CreateBankStatementDto) {
+    const periodStart = new Date(dto.periodStart);
+    const periodEnd = new Date(dto.periodEnd);
+    this.assertDateOrder(periodStart, periodEnd, 'Bank statement period end cannot be before start.');
+    const reference = dto.reference.toUpperCase();
+
+    return this.prisma.$transaction(async (tx) => {
+      const bankAccount = await tx.bankAccount.findFirst({
+        where: { id: dto.bankAccountId, tenantId: context.tenantId, isActive: true },
+      });
+
+      if (!bankAccount) {
+        throw new NotFoundException('Bank account not found for this tenant.');
+      }
+
+      const duplicateReference = await tx.bankStatement.findUnique({
+        where: {
+          tenantId_reference: {
+            tenantId: context.tenantId,
+            reference,
+          },
+        },
+      });
+
+      if (duplicateReference) {
+        throw new BadRequestException('Bank statement reference already exists for this tenant.');
+      }
+
+      const statement = await tx.bankStatement.create({
+        data: {
+          tenantId: context.tenantId,
+          bankAccountId: bankAccount.id,
+          reference,
+          periodStart,
+          periodEnd,
+          currencyCode: dto.currencyCode ?? bankAccount.currencyCode,
+          openingBalanceMinor: dto.openingBalanceMinor,
+          closingBalanceMinor: dto.closingBalanceMinor,
+          lines: {
+            create: dto.lines.map((line) => ({
+              tenantId: context.tenantId,
+              bankAccountId: bankAccount.id,
+              transactionDate: new Date(line.transactionDate),
+              direction: line.direction,
+              amountMinor: line.amountMinor,
+              description: line.description,
+              externalReference: line.externalReference,
+            })),
+          },
+        },
+        include: this.bankStatementInclude(),
+      });
+
+      await this.recordFinanceAudit(tx, context, statement.id, 'BANK_STATEMENT_IMPORTED', {
+        reference: statement.reference,
+        bankAccountId: bankAccount.id,
+        periodStart: statement.periodStart.toISOString(),
+        periodEnd: statement.periodEnd.toISOString(),
+        lineCount: statement.lines.length,
+      });
+
+      return statement;
+    });
+  }
+
+  async matchBankStatementLine(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    dto: MatchBankStatementLineDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const line = await tx.bankStatementLine.findFirst({
+          where: {
+            id: lineId,
+            tenantId: context.tenantId,
+            bankStatementId: statementId,
+          },
+          include: { bankStatement: true },
+        });
+
+        if (!line) {
+          throw new NotFoundException('Bank statement line not found for this tenant.');
+        }
+
+        if (line.bankStatement.status === BankStatementStatus.CANCELLED) {
+          throw new BadRequestException('Cancelled bank statements cannot be reconciled.');
+        }
+
+        const remainingLineAmount = line.amountMinor - line.matchedAmountMinor;
+        if (dto.amountMinor > remainingLineAmount) {
+          throw new BadRequestException('Match amount exceeds remaining bank statement line amount.');
+        }
+
+        await this.assertMatchablePayment(context, line, dto, tx);
+
+        const match = await tx.bankReconciliationMatch.create({
+          data: {
+            tenantId: context.tenantId,
+            statementLineId: line.id,
+            matchedEntityType: dto.matchedEntityType,
+            matchedEntityId: dto.matchedEntityId,
+            amountMinor: dto.amountMinor,
+            acceptedByUserId: context.userId,
+          },
+        });
+
+        const nextMatchedAmountMinor = line.matchedAmountMinor + dto.amountMinor;
+        await tx.bankStatementLine.update({
+          where: { id: line.id },
+          data: {
+            matchedAmountMinor: nextMatchedAmountMinor,
+            status: this.nextBankStatementLineStatus(line.amountMinor, nextMatchedAmountMinor),
+          },
+        });
+
+        await this.refreshBankStatementStatus(context, line.bankStatementId, tx);
+
+        await this.recordFinanceAudit(tx, context, match.id, 'BANK_RECONCILIATION_MATCH_ACCEPTED', {
+          bankStatementId: line.bankStatementId,
+          bankStatementReference: line.bankStatement.reference,
+          statementLineId: line.id,
+          matchedEntityType: dto.matchedEntityType,
+          matchedEntityId: dto.matchedEntityId,
+          amountMinor: dto.amountMinor,
+          note: dto.note,
+        });
+
+        return tx.bankStatement.findFirstOrThrow({
+          where: { id: line.bankStatementId, tenantId: context.tenantId },
+          include: this.bankStatementInclude(),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseBankReconciliationMatch(
+    context: TenantContext,
+    statementId: string,
+    lineId: string,
+    matchId: string,
+    dto: ReverseBankReconciliationMatchDto,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const match = await tx.bankReconciliationMatch.findFirst({
+          where: {
+            id: matchId,
+            tenantId: context.tenantId,
+            statementLineId: lineId,
+          },
+          include: { statementLine: { include: { bankStatement: true } } },
+        });
+
+        if (!match || match.statementLine.bankStatementId !== statementId) {
+          throw new NotFoundException('Bank reconciliation match not found for this tenant.');
+        }
+
+        if (match.status !== BankReconciliationMatchStatus.ACCEPTED) {
+          throw new BadRequestException('Only accepted reconciliation matches can be reversed.');
+        }
+
+        if (match.statementLine.bankStatement.status === BankStatementStatus.CANCELLED) {
+          throw new BadRequestException('Cancelled bank statements cannot be changed.');
+        }
+
+        const nextMatchedAmountMinor = match.statementLine.matchedAmountMinor - match.amountMinor;
+        if (nextMatchedAmountMinor < 0) {
+          throw new BadRequestException('Bank statement line match state is inconsistent.');
+        }
+
+        await tx.bankReconciliationMatch.update({
+          where: { id: match.id },
+          data: {
+            status: BankReconciliationMatchStatus.REVERSED,
+            reversedAt: new Date(),
+            reverseReason: dto.reason,
+          },
+        });
+
+        await tx.bankStatementLine.update({
+          where: { id: match.statementLineId },
+          data: {
+            matchedAmountMinor: nextMatchedAmountMinor,
+            status: this.nextBankStatementLineStatus(
+              match.statementLine.amountMinor,
+              nextMatchedAmountMinor,
+            ),
+          },
+        });
+
+        await this.refreshBankStatementStatus(context, match.statementLine.bankStatementId, tx);
+
+        await this.recordFinanceAudit(
+          tx,
+          context,
+          match.id,
+          'BANK_RECONCILIATION_MATCH_REVERSED',
+          {
+            bankStatementId: match.statementLine.bankStatementId,
+            bankStatementReference: match.statementLine.bankStatement.reference,
+            statementLineId: match.statementLineId,
+            matchedEntityType: match.matchedEntityType,
+            matchedEntityId: match.matchedEntityId,
+            amountMinor: match.amountMinor,
+            reason: dto.reason,
+          },
+        );
+
+        return tx.bankStatement.findFirstOrThrow({
+          where: { id: match.statementLine.bankStatementId, tenantId: context.tenantId },
+          include: this.bankStatementInclude(),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
   async createManualJournal(context: TenantContext, dto: CreateManualJournalDto) {
     const journalDate = new Date(dto.journalDate);
     const reference = dto.reference.toUpperCase();
@@ -401,6 +729,104 @@ export class FinanceService {
         });
 
         return postedJournal;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseJournal(context: TenantContext, journalId: string, dto: ReverseJournalDto) {
+    const reversalDate = dto.reversalDate ? new Date(dto.reversalDate) : new Date();
+    const reference = dto.reference.toUpperCase();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const journal = await tx.journal.findFirst({
+          where: { id: journalId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
+
+        if (!journal) {
+          throw new NotFoundException('Journal not found for this tenant.');
+        }
+
+        if (journal.status !== JournalStatus.POSTED) {
+          throw new BadRequestException('Only posted journals can be reversed.');
+        }
+
+        if (journal.journalType !== JournalType.MANUAL) {
+          throw new BadRequestException(
+            'Only manual journals can be reversed here. Operational source documents need their own reversal workflow.',
+          );
+        }
+
+        if (journal.lines.length < 2) {
+          throw new BadRequestException('Posted journal must have lines before reversal.');
+        }
+
+        const existingReversal = await tx.journal.findFirst({
+          where: { tenantId: context.tenantId, reversalOfJournalId: journal.id },
+        });
+
+        if (existingReversal) {
+          throw new BadRequestException('Journal already has a reversal.');
+        }
+
+        const duplicateReference = await tx.journal.findUnique({
+          where: {
+            tenantId_reference: {
+              tenantId: context.tenantId,
+              reference,
+            },
+          },
+        });
+
+        if (duplicateReference) {
+          throw new BadRequestException('Journal reference already exists for this tenant.');
+        }
+
+        const period = await this.findOpenPeriodForDate(context, reversalDate, tx);
+        const reversalLines = journal.lines.map((line) => ({
+          tenantId: context.tenantId,
+          accountId: line.accountId,
+          debitMinor: line.creditMinor,
+          creditMinor: line.debitMinor,
+          partnerId: line.partnerId,
+          productId: line.productId,
+          memo: line.memo ? `Reversal: ${line.memo}` : `Reversal of ${journal.reference}`,
+        }));
+
+        // Reversal journals preserve history: the original stays posted and this entry offsets it.
+        this.assertBalancedJournal(reversalLines);
+
+        const reversal = await tx.journal.create({
+          data: {
+            tenantId: context.tenantId,
+            reference,
+            journalType: JournalType.REVERSAL,
+            status: JournalStatus.POSTED,
+            sourceType: journal.sourceType,
+            sourceId: journal.sourceId ?? journal.id,
+            journalDate: reversalDate,
+            periodId: period.id,
+            postedAt: new Date(),
+            postedByUserId: context.userId,
+            reversalOfJournalId: journal.id,
+            memo: `Reversal of ${journal.reference}: ${dto.reason}`,
+            lines: { create: reversalLines },
+          },
+          include: this.journalInclude(),
+        });
+
+        await this.recordFinanceAudit(tx, context, reversal.id, 'JOURNAL_REVERSED', {
+          originalJournalId: journal.id,
+          originalReference: journal.reference,
+          reversalReference: reversal.reference,
+          reversalDate: reversal.journalDate.toISOString(),
+          periodId: period.id,
+          reason: dto.reason,
+        });
+
+        return { originalJournalId: journal.id, reversal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -573,6 +999,266 @@ export class FinanceService {
     });
   }
 
+  async createPostedCreditNoteJournal(
+    context: TenantContext,
+    creditNote: CreditNoteJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.CREDIT_NOTE,
+        sourceId: creditNote.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Credit note already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, creditNote.creditNoteDate, tx);
+    const salesReturnsAccount = await this.findPostingAccountByCode(
+      context,
+      '4100',
+      'Sales returns account 4100 is required before credit note posting.',
+      tx,
+    );
+    const receivablesAccount = await this.findPostingAccountByCode(
+      context,
+      '1100',
+      'Accounts receivable account 1100 is required before credit note posting.',
+      tx,
+    );
+    const vatPayableAccount =
+      creditNote.taxTotalMinor > 0
+        ? await this.findPostingAccountByCode(
+            context,
+            '2100',
+            'VAT payable account 2100 is required before posting taxed credit notes.',
+            tx,
+          )
+        : undefined;
+
+    // Credit notes reduce receivables and reverse the sales/tax effect without touching returned stock.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: salesReturnsAccount.id,
+        debitMinor: creditNote.subtotalMinor,
+        creditMinor: 0,
+        partnerId: creditNote.customerId,
+        memo: `Sales return for credit note ${creditNote.reference}`,
+      },
+      ...(creditNote.taxTotalMinor > 0 && vatPayableAccount
+        ? [
+            {
+              tenantId: context.tenantId,
+              accountId: vatPayableAccount.id,
+              debitMinor: creditNote.taxTotalMinor,
+              creditMinor: 0,
+              partnerId: creditNote.customerId,
+              memo: `Tax reversed for credit note ${creditNote.reference}`,
+            },
+          ]
+        : []),
+      {
+        tenantId: context.tenantId,
+        accountId: receivablesAccount.id,
+        debitMinor: 0,
+        creditMinor: creditNote.grandTotalMinor,
+        partnerId: creditNote.customerId,
+        memo: `Receivable reduced by credit note ${creditNote.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-CN-${creditNote.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.CREDIT_NOTE,
+        sourceId: creditNote.id,
+        journalDate: creditNote.creditNoteDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Credit note posting for ${creditNote.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
+  async createPostedSupplierBillJournal(
+    context: TenantContext,
+    bill: SupplierBillJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.BILL,
+        sourceId: bill.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Supplier bill already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, bill.billDate, tx);
+    const purchasesAccount = await this.findPostingAccountByCode(
+      context,
+      '5000',
+      'Purchases or expense account 5000 is required before supplier bill posting.',
+      tx,
+    );
+    const accountsPayableAccount = await this.findPostingAccountByCode(
+      context,
+      '2000',
+      'Accounts payable account 2000 is required before supplier bill posting.',
+      tx,
+    );
+    const inputVatAccount =
+      bill.taxTotalMinor > 0
+        ? await this.findPostingAccountByCode(
+            context,
+            '1200',
+            'Input VAT account 1200 is required before posting taxed supplier bills.',
+            tx,
+          )
+        : undefined;
+
+    // Supplier bill posting creates the payable only; stock quantity already moved at receipt.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: purchasesAccount.id,
+        debitMinor: bill.subtotalMinor,
+        creditMinor: 0,
+        partnerId: bill.supplierId,
+        memo: `Purchases for supplier bill ${bill.reference}`,
+      },
+      ...(bill.taxTotalMinor > 0 && inputVatAccount
+        ? [
+            {
+              tenantId: context.tenantId,
+              accountId: inputVatAccount.id,
+              debitMinor: bill.taxTotalMinor,
+              creditMinor: 0,
+              partnerId: bill.supplierId,
+              memo: `Input VAT for supplier bill ${bill.reference}`,
+            },
+          ]
+        : []),
+      {
+        tenantId: context.tenantId,
+        accountId: accountsPayableAccount.id,
+        debitMinor: 0,
+        creditMinor: bill.grandTotalMinor,
+        partnerId: bill.supplierId,
+        memo: `Payable for supplier bill ${bill.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-BILL-${bill.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.BILL,
+        sourceId: bill.id,
+        journalDate: bill.billDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Supplier bill posting for ${bill.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
+  async createPostedSupplierPaymentJournal(
+    context: TenantContext,
+    payment: SupplierPaymentJournalInput,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingJournal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+      },
+    });
+
+    if (existingJournal) {
+      throw new BadRequestException('Supplier payment already has a ledger journal.');
+    }
+
+    const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
+    const accountsPayableAccount = await this.findPostingAccountByCode(
+      context,
+      '2000',
+      'Accounts payable account 2000 is required before supplier payment posting.',
+      tx,
+    );
+    const cashBankAccount = payment.bankAccountId
+      ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
+      : await this.findPostingAccountByCode(
+          context,
+          '1000',
+          'Cash or bank account 1000 is required before posting payments without a bank account.',
+          tx,
+        );
+
+    // Supplier payments settle AP immediately; reconciliation later proves the bank statement match.
+    const lines = [
+      {
+        tenantId: context.tenantId,
+        accountId: accountsPayableAccount.id,
+        debitMinor: payment.amountMinor,
+        creditMinor: 0,
+        partnerId: payment.supplierId,
+        memo: `Payable settled by supplier payment ${payment.reference}`,
+      },
+      {
+        tenantId: context.tenantId,
+        accountId: cashBankAccount.id,
+        debitMinor: 0,
+        creditMinor: payment.amountMinor,
+        partnerId: payment.supplierId,
+        memo: `Cash paid for supplier payment ${payment.reference}`,
+      },
+    ];
+
+    this.assertBalancedJournal(lines);
+
+    return tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference: `JRN-SPAY-${payment.reference}`,
+        journalType: JournalType.AUTOMATIC,
+        status: JournalStatus.POSTED,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+        journalDate: payment.paymentDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        memo: `Supplier payment posting for ${payment.reference}`,
+        lines: { create: lines },
+      },
+      include: this.journalInclude(),
+    });
+  }
+
   private async buildJournalLineDrafts(
     context: TenantContext,
     lines: CreateManualJournalLineDto[],
@@ -696,6 +1382,268 @@ export class FinanceService {
     return bankAccount.ledgerAccount;
   }
 
+  private async assertMatchablePayment(
+    context: TenantContext,
+    line: {
+      bankAccountId: string;
+      direction: BankStatementLineDirection;
+    },
+    dto: MatchBankStatementLineDto,
+    tx: Prisma.TransactionClient,
+  ) {
+    if (dto.matchedEntityType === BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT) {
+      if (line.direction !== BankStatementLineDirection.INFLOW) {
+        throw new BadRequestException('Customer payments can only match bank statement inflows.');
+      }
+
+      const payment = await tx.customerPayment.findFirst({
+        where: { id: dto.matchedEntityId, tenantId: context.tenantId },
+      });
+
+      if (!payment) {
+        throw new NotFoundException('Customer payment not found for this tenant.');
+      }
+
+      if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
+        throw new BadRequestException('Customer payment belongs to a different bank account.');
+      }
+
+      await this.assertEntityMatchAmountAvailable(
+        context,
+        BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        payment.id,
+        payment.amountMinor,
+        dto.amountMinor,
+        tx,
+      );
+      return;
+    }
+
+    if (line.direction !== BankStatementLineDirection.OUTFLOW) {
+      throw new BadRequestException('Supplier payments can only match bank statement outflows.');
+    }
+
+    const payment = await tx.supplierPayment.findFirst({
+      where: { id: dto.matchedEntityId, tenantId: context.tenantId },
+    });
+
+    if (!payment) {
+      throw new NotFoundException('Supplier payment not found for this tenant.');
+    }
+
+    if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
+      throw new BadRequestException('Supplier payment belongs to a different bank account.');
+    }
+
+    await this.assertEntityMatchAmountAvailable(
+      context,
+      BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+      payment.id,
+      payment.amountMinor,
+      dto.amountMinor,
+      tx,
+    );
+  }
+
+  private async getCustomerPaymentSuggestions(
+    context: TenantContext,
+    line: { bankAccountId: string; transactionDate: Date },
+    remainingAmountMinor: number,
+    dateWindow: Prisma.DateTimeFilter,
+  ) {
+    const payments = await this.prisma.customerPayment.findMany({
+      where: {
+        tenantId: context.tenantId,
+        bankAccountId: line.bankAccountId,
+        amountMinor: remainingAmountMinor,
+        status: CustomerPaymentStatus.RECORDED,
+        paymentDate: dateWindow,
+      },
+      include: { customer: true },
+      orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+      take: 10,
+    });
+
+    const suggestions = [];
+    for (const payment of payments) {
+      const alreadyMatchedMinor = await this.matchedAmountForEntity(
+        context,
+        BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        payment.id,
+      );
+
+      const remainingPaymentAmountMinor = payment.amountMinor - alreadyMatchedMinor;
+      if (remainingPaymentAmountMinor !== remainingAmountMinor) {
+        continue;
+      }
+
+      suggestions.push({
+        matchedEntityType: BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+        matchedEntityId: payment.id,
+        reference: payment.reference,
+        partnerName: payment.customer.name,
+        paymentDate: payment.paymentDate,
+        amountMinor: payment.amountMinor,
+        remainingPaymentAmountMinor,
+        score: this.suggestionScore(line.transactionDate, payment.paymentDate),
+      });
+    }
+
+    return suggestions;
+  }
+
+  private async getSupplierPaymentSuggestions(
+    context: TenantContext,
+    line: { bankAccountId: string; transactionDate: Date },
+    remainingAmountMinor: number,
+    dateWindow: Prisma.DateTimeFilter,
+  ) {
+    const payments = await this.prisma.supplierPayment.findMany({
+      where: {
+        tenantId: context.tenantId,
+        bankAccountId: line.bankAccountId,
+        amountMinor: remainingAmountMinor,
+        status: SupplierPaymentStatus.RECORDED,
+        paymentDate: dateWindow,
+      },
+      include: { supplier: true },
+      orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+      take: 10,
+    });
+
+    const suggestions = [];
+    for (const payment of payments) {
+      const alreadyMatchedMinor = await this.matchedAmountForEntity(
+        context,
+        BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+        payment.id,
+      );
+
+      const remainingPaymentAmountMinor = payment.amountMinor - alreadyMatchedMinor;
+      if (remainingPaymentAmountMinor !== remainingAmountMinor) {
+        continue;
+      }
+
+      suggestions.push({
+        matchedEntityType: BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+        matchedEntityId: payment.id,
+        reference: payment.reference,
+        partnerName: payment.supplier.name,
+        paymentDate: payment.paymentDate,
+        amountMinor: payment.amountMinor,
+        remainingPaymentAmountMinor,
+        score: this.suggestionScore(line.transactionDate, payment.paymentDate),
+      });
+    }
+
+    return suggestions;
+  }
+
+  private async matchedAmountForEntity(
+    context: TenantContext,
+    matchedEntityType: BankReconciliationMatchedEntityType,
+    matchedEntityId: string,
+  ) {
+    const existingMatches = await this.prisma.bankReconciliationMatch.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        matchedEntityType,
+        matchedEntityId,
+        status: BankReconciliationMatchStatus.ACCEPTED,
+      },
+      _sum: { amountMinor: true },
+    });
+
+    return existingMatches._sum.amountMinor ?? 0;
+  }
+
+  private async assertEntityMatchAmountAvailable(
+    context: TenantContext,
+    matchedEntityType: BankReconciliationMatchedEntityType,
+    matchedEntityId: string,
+    sourceAmountMinor: number,
+    matchAmountMinor: number,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existingMatches = await tx.bankReconciliationMatch.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        matchedEntityType,
+        matchedEntityId,
+        status: BankReconciliationMatchStatus.ACCEPTED,
+      },
+      _sum: { amountMinor: true },
+    });
+
+    const alreadyMatchedMinor = existingMatches._sum.amountMinor ?? 0;
+    if (alreadyMatchedMinor + matchAmountMinor > sourceAmountMinor) {
+      throw new BadRequestException('Match amount exceeds the remaining payment amount.');
+    }
+  }
+
+  private async refreshBankStatementStatus(
+    context: TenantContext,
+    statementId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const unmatchedCount = await tx.bankStatementLine.count({
+      where: {
+        tenantId: context.tenantId,
+        bankStatementId: statementId,
+        status: { not: BankReconciliationLineStatus.MATCHED },
+      },
+    });
+
+    await tx.bankStatement.update({
+      where: { id: statementId },
+      data: {
+        status:
+          unmatchedCount === 0 ? BankStatementStatus.RECONCILED : BankStatementStatus.IMPORTED,
+      },
+    });
+  }
+
+  private nextBankStatementLineStatus(amountMinor: number, matchedAmountMinor: number) {
+    if (matchedAmountMinor === 0) {
+      return BankReconciliationLineStatus.UNMATCHED;
+    }
+
+    if (matchedAmountMinor === amountMinor) {
+      return BankReconciliationLineStatus.MATCHED;
+    }
+
+    return BankReconciliationLineStatus.PARTIALLY_MATCHED;
+  }
+
+  private dateWindow(centerDate: Date, toleranceDays: number): Prisma.DateTimeFilter {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+
+    return {
+      gte: new Date(centerDate.getTime() - toleranceDays * millisecondsPerDay),
+      lte: new Date(centerDate.getTime() + toleranceDays * millisecondsPerDay),
+    };
+  }
+
+  private suggestionScore(statementDate: Date, paymentDate: Date) {
+    return Math.max(0, 100 - this.daysBetween(statementDate, paymentDate) * 5);
+  }
+
+  private daysBetween(startDate: Date, endDate: Date) {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+    const startUtc = Date.UTC(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth(),
+      startDate.getUTCDate(),
+    );
+    const endUtc = Date.UTC(
+      endDate.getUTCFullYear(),
+      endDate.getUTCMonth(),
+      endDate.getUTCDate(),
+    );
+
+    return Math.abs(Math.floor((endUtc - startUtc) / millisecondsPerDay));
+  }
+
   private assertBalancedJournal(
     lines: Array<{ debitMinor: number; creditMinor: number }>,
   ) {
@@ -760,6 +1708,16 @@ export class FinanceService {
       postedByUser: { select: { id: true, email: true, displayName: true } },
       reversalOfJournal: true,
       lines: { include: { account: true, partner: true, product: true } },
+    };
+  }
+
+  private bankStatementInclude() {
+    return {
+      bankAccount: true,
+      lines: {
+        include: { matches: true },
+        orderBy: [{ transactionDate: 'asc' as const }, { createdAt: 'asc' as const }],
+      },
     };
   }
 

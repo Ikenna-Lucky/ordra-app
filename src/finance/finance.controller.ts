@@ -3,9 +3,14 @@ import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
+import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
+import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
 import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
+import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
+import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
+import { ReverseJournalDto } from './dto/reverse-journal.dto';
 import { FinanceService } from './finance.service';
 
 @UseGuards(AccessGuard)
@@ -59,6 +64,74 @@ export class FinanceController {
     return this.finance.getJournal(tenantContextFromRequest(request), journalId);
   }
 
+  @Get('bank-statements')
+  @RequirePermission('finance.ledger.read')
+  listBankStatements(@Req() request: Request) {
+    return this.finance.listBankStatements(tenantContextFromRequest(request));
+  }
+
+  @Get('bank-statements/:statementId')
+  @RequirePermission('finance.ledger.read')
+  getBankStatement(@Req() request: Request, @Param('statementId') statementId: string) {
+    return this.finance.getBankStatement(tenantContextFromRequest(request), statementId);
+  }
+
+  @Post('bank-statements')
+  @RequirePermission('finance.ledger.manage')
+  createBankStatement(@Req() request: Request, @Body() dto: CreateBankStatementDto) {
+    return this.finance.createBankStatement(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('bank-statements/:statementId/lines/:lineId/matches')
+  @RequirePermission('finance.ledger.manage')
+  matchBankStatementLine(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Body() dto: MatchBankStatementLineDto,
+  ) {
+    return this.finance.matchBankStatementLine(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      dto,
+    );
+  }
+
+  @Get('bank-statements/:statementId/lines/:lineId/suggestions')
+  @RequirePermission('finance.ledger.read')
+  getBankStatementLineSuggestions(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Query() query: BankMatchSuggestionQueryDto,
+  ) {
+    return this.finance.getBankStatementLineSuggestions(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      query,
+    );
+  }
+
+  @Post('bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse')
+  @RequirePermission('finance.ledger.manage')
+  reverseBankReconciliationMatch(
+    @Req() request: Request,
+    @Param('statementId') statementId: string,
+    @Param('lineId') lineId: string,
+    @Param('matchId') matchId: string,
+    @Body() dto: ReverseBankReconciliationMatchDto,
+  ) {
+    return this.finance.reverseBankReconciliationMatch(
+      tenantContextFromRequest(request),
+      statementId,
+      lineId,
+      matchId,
+      dto,
+    );
+  }
+
   @Post('journals/manual')
   @RequirePermission('finance.ledger.manage')
   createManualJournal(@Req() request: Request, @Body() dto: CreateManualJournalDto) {
@@ -69,5 +142,15 @@ export class FinanceController {
   @RequirePermission('finance.ledger.manage')
   postJournal(@Req() request: Request, @Param('journalId') journalId: string) {
     return this.finance.postJournal(tenantContextFromRequest(request), journalId);
+  }
+
+  @Post('journals/:journalId/reverse')
+  @RequirePermission('finance.ledger.manage')
+  reverseJournal(
+    @Req() request: Request,
+    @Param('journalId') journalId: string,
+    @Body() dto: ReverseJournalDto,
+  ) {
+    return this.finance.reverseJournal(tenantContextFromRequest(request), journalId, dto);
   }
 }

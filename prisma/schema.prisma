@@ -73,12 +73,136 @@ enum JournalStatus {
 
 enum JournalSourceType {
   INVOICE
+  CREDIT_NOTE
   RECEIPT
   DISPATCH
   BILL
   PAYMENT
   STOCK_ADJUSTMENT
   MANUAL
+}
+
+enum BankStatementStatus {
+  IMPORTED
+  RECONCILED
+  CANCELLED
+}
+
+enum BankStatementLineDirection {
+  INFLOW
+  OUTFLOW
+}
+
+enum BankReconciliationLineStatus {
+  UNMATCHED
+  PARTIALLY_MATCHED
+  MATCHED
+}
+
+enum BankReconciliationMatchStatus {
+  ACCEPTED
+  REVERSED
+}
+
+enum BankReconciliationMatchedEntityType {
+  CUSTOMER_PAYMENT
+  SUPPLIER_PAYMENT
+}
+
+enum StoredFileVisibility {
+  PRIVATE
+  TENANT_PRIVATE
+  EXPORT
+  DOCUMENT
+}
+
+enum BackgroundJobType {
+  IMPORT
+  EXPORT
+  REPORT
+  EMAIL
+  DOCUMENT_RENDER
+  CLEANUP
+}
+
+enum BackgroundJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ExportType {
+  REPORT
+  RECORDS
+  TENANT_EXPORT
+}
+
+enum ExportJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum EmailDispatchStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum DocumentRenderEntityType {
+  INVOICE
+  CREDIT_NOTE
+  PURCHASE_ORDER
+  PURCHASE_RECEIPT
+  DISPATCH
+}
+
+enum DocumentRenderStatus {
+  QUEUED
+  RENDERED
+  FAILED
+  CANCELLED
+}
+
+enum DocumentTemplateStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum NotificationType {
+  APPROVAL_NEEDED
+  LOW_STOCK
+  OVERDUE_BALANCE
+  JOB_DONE
+  JOB_FAILED
+  DOCUMENT_READY
+  SYSTEM_ALERT
+}
+
+enum SavedReportKey {
+  STOCK_AVAILABILITY
+  STOCK_VALUATION
+  SALES_CONTROL_SUMMARY
+  SALES_FULFILMENT_EXCEPTIONS
+  RECEIVABLES_AGING
+  PURCHASING_CONTROL_SUMMARY
+  PURCHASING_EXCEPTIONS
+  PAYABLES_AGING
+  TRIAL_BALANCE
+  ACCOUNT_LEDGER
+  CASH_NOT_RECONCILED
+  SHIPPED_NOT_INVOICED
+}
+
+enum SavedReportStatus {
+  ACTIVE
+  ARCHIVED
 }
 
 enum TaxType {
@@ -312,6 +436,18 @@ model Tenant {
   journalLines                JournalLine[]
   taxCodes                    TaxCode[]
   bankAccounts                BankAccount[]
+  bankStatements              BankStatement[]
+  bankStatementLines          BankStatementLine[]
+  bankReconciliationMatches   BankReconciliationMatch[]
+  storedFiles                 StoredFile[]
+  backgroundJobs              BackgroundJob[]
+  exportJobs                  ExportJob[]
+  emailDispatches             EmailDispatch[]
+  documentRenders             DocumentRender[]
+  documentTemplates           DocumentTemplate[]
+  notifications               Notification[]
+  notificationPreferences     NotificationPreference[]
+  savedReports                SavedReport[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -419,6 +555,13 @@ model User {
   approvedReturns             Return[]                     @relation("ApprovedReturns")
   lockedAccountingPeriods     AccountingPeriod[]           @relation("LockedAccountingPeriods")
   postedJournals              Journal[]                    @relation("PostedJournals")
+  createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
+  createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
+  requestedEmailDispatches    EmailDispatch[]               @relation("RequestedEmailDispatches")
+  createdDocumentTemplates    DocumentTemplate[]            @relation("CreatedDocumentTemplates")
+  notifications               Notification[]                @relation("UserNotifications")
+  notificationPreferences     NotificationPreference[]       @relation("UserNotificationPreferences")
+  createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
 }
 
 model Membership {
@@ -788,6 +931,8 @@ model BankAccount {
   ledgerAccountId     String?
   ledgerAccount       ChartAccount?     @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
   isActive            Boolean           @default(true)
+  bankStatements      BankStatement[]
+  bankStatementLines  BankStatementLine[]
   customerPayments    CustomerPayment[]
   supplierPayments    SupplierPayment[]
   createdAt           DateTime          @default(now())
@@ -795,6 +940,269 @@ model BankAccount {
 
   @@unique([tenantId, name])
   @@index([tenantId, isActive])
+}
+
+model BankStatement {
+  id                  String              @id @default(uuid())
+  tenantId            String
+  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  bankAccountId       String
+  bankAccount         BankAccount         @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  reference           String
+  periodStart         DateTime
+  periodEnd           DateTime
+  currencyCode        String              @default("NGN")
+  openingBalanceMinor Int?
+  closingBalanceMinor Int?
+  status              BankStatementStatus @default(IMPORTED)
+  lines               BankStatementLine[]
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, bankAccountId, periodStart, periodEnd])
+  @@index([tenantId, status, periodEnd])
+}
+
+model BankStatementLine {
+  id                 String                         @id @default(uuid())
+  tenantId           String
+  tenant             Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  bankStatementId    String
+  bankStatement      BankStatement                  @relation(fields: [bankStatementId], references: [id], onDelete: Cascade)
+  bankAccountId      String
+  bankAccount        BankAccount                    @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  transactionDate    DateTime
+  direction          BankStatementLineDirection
+  amountMinor        Int
+  matchedAmountMinor Int                            @default(0)
+  status             BankReconciliationLineStatus   @default(UNMATCHED)
+  description        String?
+  externalReference  String?
+  matches            BankReconciliationMatch[]
+  createdAt          DateTime                       @default(now())
+  updatedAt          DateTime                       @updatedAt
+
+  @@index([tenantId, bankStatementId])
+  @@index([tenantId, bankAccountId, transactionDate])
+  @@index([tenantId, status, transactionDate])
+  @@index([tenantId, externalReference])
+}
+
+model BankReconciliationMatch {
+  id                String                              @id @default(uuid())
+  tenantId          String
+  tenant            Tenant                              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  statementLineId   String
+  statementLine     BankStatementLine                   @relation(fields: [statementLineId], references: [id], onDelete: Restrict)
+  matchedEntityType BankReconciliationMatchedEntityType
+  matchedEntityId   String
+  amountMinor       Int
+  status            BankReconciliationMatchStatus       @default(ACCEPTED)
+  acceptedAt        DateTime                            @default(now())
+  acceptedByUserId  String?
+  reversedAt        DateTime?
+  reverseReason     String?
+  createdAt         DateTime                            @default(now())
+  updatedAt         DateTime                            @updatedAt
+
+  @@index([tenantId, statementLineId])
+  @@index([tenantId, matchedEntityType, matchedEntityId])
+  @@index([tenantId, status, acceptedAt])
+}
+
+model StoredFile {
+  id              String               @id @default(uuid())
+  tenantId        String?
+  tenant          Tenant?              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  storageKey      String
+  fileName        String
+  mimeType        String
+  sizeBytes       Int
+  checksum        String?
+  visibility      StoredFileVisibility @default(PRIVATE)
+  createdByUserId String?
+  createdByUser   User?                @relation("CreatedStoredFiles", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  exportJobs      ExportJob[]
+  documentRenders DocumentRender[]
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@unique([storageKey])
+  @@index([tenantId, visibility, createdAt])
+  @@index([tenantId, fileName])
+}
+
+model BackgroundJob {
+  id              String              @id @default(uuid())
+  tenantId        String?
+  tenant          Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  jobType         BackgroundJobType
+  status          BackgroundJobStatus @default(QUEUED)
+  progressPercent Int?
+  payloadJson     Json?
+  resultJson      Json?
+  errorMessage    String?
+  createdByUserId String?
+  createdByUser   User?               @relation("CreatedBackgroundJobs", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  exportJobs      ExportJob[]
+  emailDispatches EmailDispatch[]
+  documentRenders DocumentRender[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([tenantId, jobType, status, createdAt])
+  @@index([tenantId, createdByUserId, createdAt])
+}
+
+model ExportJob {
+  id          String          @id @default(uuid())
+  tenantId    String
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  exportType  ExportType
+  subject     String
+  filtersJson Json?
+  status      ExportJobStatus @default(QUEUED)
+  fileId      String?
+  file        StoredFile?      @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  expiresAt   DateTime?
+  jobId       String
+  job         BackgroundJob    @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([tenantId, exportType, status, createdAt])
+  @@index([tenantId, jobId])
+  @@index([tenantId, fileId])
+}
+
+model DocumentRender {
+  id           String                   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  entityType   DocumentRenderEntityType
+  entityId     String
+  status       DocumentRenderStatus     @default(QUEUED)
+  fileId       String?
+  file         StoredFile?              @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  jobId        String
+  job          BackgroundJob            @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  renderedAt   DateTime?
+  errorMessage String?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  @@index([tenantId, entityType, entityId, createdAt])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, jobId])
+  @@index([tenantId, fileId])
+}
+
+model EmailDispatch {
+  id             String              @id @default(uuid())
+  tenantId       String
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipientEmail String
+  subject        String
+  bodyText       String?
+  bodyHtml       String?
+  status         EmailDispatchStatus @default(QUEUED)
+  entityType     String?
+  entityId       String?
+  jobId          String
+  job            BackgroundJob       @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  requestedByUserId String?
+  requestedByUser   User?           @relation("RequestedEmailDispatches", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  attemptCount   Int                 @default(0)
+  sentAt         DateTime?
+  failedAt       DateTime?
+  errorMessage   String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, recipientEmail, createdAt])
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, jobId])
+}
+
+model DocumentTemplate {
+  id              String                   @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  documentType    DocumentRenderEntityType
+  name            String
+  version         Int                      @default(1)
+  status          DocumentTemplateStatus   @default(ACTIVE)
+  isDefault       Boolean                  @default(false)
+  contentJson     Json                     @default("{}")
+  createdByUserId String?
+  createdByUser   User?                    @relation("CreatedDocumentTemplates", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  archivedAt      DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  @@index([tenantId, documentType, status, isDefault])
+  @@index([tenantId, name, status])
+  @@index([tenantId, createdByUserId, createdAt])
+}
+
+model Notification {
+  id              String           @id @default(uuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipientUserId String
+  recipientUser   User             @relation("UserNotifications", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  notificationType NotificationType
+  title           String
+  body            String
+  entityType      String?
+  entityId        String?
+  readAt          DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([tenantId, recipientUserId, readAt, createdAt])
+  @@index([tenantId, notificationType, createdAt])
+  @@index([tenantId, entityType, entityId])
+}
+
+model NotificationPreference {
+  id               String           @id @default(uuid())
+  tenantId         String
+  tenant           Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId           String
+  user             User             @relation("UserNotificationPreferences", fields: [userId], references: [id], onDelete: Restrict)
+  notificationType NotificationType
+  inAppEnabled     Boolean          @default(true)
+  emailEnabled     Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([tenantId, userId, notificationType])
+  @@index([tenantId, userId])
+}
+
+model SavedReport {
+  id              String            @id @default(uuid())
+  tenantId        String
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name            String
+  reportKey       SavedReportKey
+  filtersJson     Json              @default("{}")
+  status          SavedReportStatus @default(ACTIVE)
+  isShared        Boolean           @default(false)
+  createdByUserId String?
+  createdByUser   User?             @relation("CreatedSavedReports", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  archivedAt      DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([tenantId, name])
+  @@index([tenantId, reportKey, status, createdAt])
+  @@index([tenantId, createdByUserId, status])
 }
 
 model PriceList {

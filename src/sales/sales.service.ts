@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CreditNoteStatus,
   CustomerPaymentMethod,
   InvoiceStatus,
   PartnerType,
@@ -477,6 +478,128 @@ export class SalesService {
     }
 
     return creditNote;
+  }
+
+  async postCreditNote(context: TenantContext, creditNoteId: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const creditNote = await tx.creditNote.findFirst({
+          where: { id: creditNoteId, tenantId: context.tenantId },
+          include: { invoice: true, lines: true },
+        });
+
+        if (!creditNote) {
+          throw new NotFoundException('Credit note not found for this tenant.');
+        }
+
+        if (creditNote.status === CreditNoteStatus.POSTED) {
+          const postedCreditNote = await tx.creditNote.findFirstOrThrow({
+            where: { id: creditNote.id, tenantId: context.tenantId },
+            include: this.creditNoteInclude(),
+          });
+          const journal = await tx.journal.findFirst({
+            where: {
+              tenantId: context.tenantId,
+              sourceType: 'CREDIT_NOTE',
+              sourceId: creditNote.id,
+            },
+            include: {
+              period: true,
+              lines: { include: { account: true, partner: true, product: true } },
+            },
+          });
+
+          return { creditNote: postedCreditNote, journal };
+        }
+
+        if (creditNote.status !== CreditNoteStatus.DRAFT) {
+          throw new BadRequestException('Only draft credit notes can be posted.');
+        }
+
+        if (creditNote.invoice.status !== InvoiceStatus.POSTED) {
+          throw new BadRequestException('Only posted invoices can receive posted credit notes.');
+        }
+
+        if (creditNote.lines.length === 0) {
+          throw new BadRequestException('Credit note must have at least one line before posting.');
+        }
+
+        if (creditNote.grandTotalMinor <= 0) {
+          throw new BadRequestException('Credit note total must be greater than zero.');
+        }
+
+        if (creditNote.grandTotalMinor > creditNote.invoice.outstandingMinor) {
+          throw new BadRequestException(
+            'Credit note exceeds invoice outstanding balance. Customer refund workflow is not yet enabled.',
+          );
+        }
+
+        // Credit posting, AR reduction and invoice settlement state must commit together.
+        const journal = await this.finance.createPostedCreditNoteJournal(context, creditNote, tx);
+        const nextOutstandingMinor =
+          creditNote.invoice.outstandingMinor - creditNote.grandTotalMinor;
+        const postedCreditTotals = await tx.creditNote.aggregate({
+          where: {
+            tenantId: context.tenantId,
+            invoiceId: creditNote.invoiceId,
+            status: CreditNoteStatus.POSTED,
+          },
+          _sum: { grandTotalMinor: true },
+        });
+        const totalPostedCreditMinor =
+          (postedCreditTotals._sum.grandTotalMinor ?? 0) + creditNote.grandTotalMinor;
+        const nextInvoiceStatus =
+          totalPostedCreditMinor >= creditNote.invoice.grandTotalMinor
+            ? InvoiceStatus.CREDITED
+            : InvoiceStatus.POSTED;
+        const nextPaymentStatus =
+          nextOutstandingMinor === 0
+            ? InvoicePaymentStatus.PAID
+            : nextOutstandingMinor === creditNote.invoice.grandTotalMinor
+              ? InvoicePaymentStatus.UNPAID
+              : InvoicePaymentStatus.PARTIALLY_PAID;
+
+        const updateResult = await tx.invoice.updateMany({
+          where: {
+            id: creditNote.invoiceId,
+            tenantId: context.tenantId,
+            outstandingMinor: creditNote.invoice.outstandingMinor,
+            status: InvoiceStatus.POSTED,
+          },
+          data: {
+            status: nextInvoiceStatus,
+            outstandingMinor: nextOutstandingMinor,
+            paymentStatus: nextPaymentStatus,
+          },
+        });
+
+        if (updateResult.count !== 1) {
+          throw new BadRequestException('Invoice balance changed while posting credit note. Please retry.');
+        }
+
+        const postedCreditNote = await tx.creditNote.update({
+          where: { id: creditNote.id },
+          data: {
+            status: CreditNoteStatus.POSTED,
+            postedAt: new Date(),
+          },
+          include: this.creditNoteInclude(),
+        });
+
+        await this.recordCreditNoteAudit(tx, context, creditNote.id, 'CREDIT_NOTE_POSTED', {
+          creditNoteReference: creditNote.reference,
+          invoiceId: creditNote.invoiceId,
+          invoiceReference: creditNote.invoice.reference,
+          journalId: journal.id,
+          journalReference: journal.reference,
+          grandTotalMinor: creditNote.grandTotalMinor,
+          outstandingMinor: nextOutstandingMinor,
+        });
+
+        return { creditNote: postedCreditNote, journal };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   listReturns(context: TenantContext) {
