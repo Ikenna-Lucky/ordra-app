@@ -22,4 +22,16 @@ export class OperationsController {
   getBackgroundJob(@Req() request: Request, @Param('jobId') jobId: string) {
     return this.operations.getBackgroundJob(tenantContextFromRequest(request), jobId);
   }
+
+  @Get('subscription/current')
+  @RequirePermission('operations.billing.read')
+  getCurrentSubscription(@Req() request: Request) {
+    return this.operations.getCurrentSubscription(tenantContextFromRequest(request));
+  }
+
+  @Get('subscription/invoices')
+  @RequirePermission('operations.billing.read')
+  listPlatformInvoices(@Req() request: Request) {
+    return this.operations.listPlatformInvoices(tenantContextFromRequest(request));
+  }
 }

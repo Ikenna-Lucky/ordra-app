@@ -36,6 +36,27 @@ export class OperationsService {
     return job;
   }
 
+  async getCurrentSubscription(context: TenantContext) {
+    const subscription = await this.prisma.tenantSubscription.findFirst({
+      where: { tenantId: context.tenantId },
+      include: { platformPlan: true },
+      orderBy: { currentPeriodEnd: 'desc' },
+    });
+
+    if (!subscription) {
+      throw new NotFoundException('Tenant subscription not found.');
+    }
+
+    return subscription;
+  }
+
+  listPlatformInvoices(context: TenantContext) {
+    return this.prisma.platformSubscriptionInvoice.findMany({
+      where: { tenantId: context.tenantId },
+      orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
   private backgroundJobInclude() {
     return {
       createdByUser: { select: { id: true, email: true, displayName: true } },

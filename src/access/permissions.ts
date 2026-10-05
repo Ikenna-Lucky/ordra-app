@@ -84,6 +84,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'View tenant background job health and failed job details.',
   },
   {
+    key: 'operations.billing.read',
+    description: 'View tenant subscription and platform billing records.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },

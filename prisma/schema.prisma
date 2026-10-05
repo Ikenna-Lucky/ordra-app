@@ -213,6 +213,27 @@ enum ReportSnapshotStatus {
   EXPIRED
 }
 
+enum PlatformPlanStatus {
+  ACTIVE
+  RETIRED
+}
+
+enum TenantSubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  READ_ONLY
+  CANCELLED
+}
+
+enum PlatformInvoiceStatus {
+  ISSUED
+  EVIDENCE_SUBMITTED
+  CONFIRMED_PAID
+  OVERDUE
+  CANCELLED
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -457,6 +478,8 @@ model Tenant {
   notificationPreferences     NotificationPreference[]
   savedReports                SavedReport[]
   reportSnapshots             ReportSnapshot[]
+  subscriptions               TenantSubscription[]
+  platformInvoices            PlatformSubscriptionInvoice[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -1243,6 +1266,55 @@ model ReportSnapshot {
   @@index([tenantId, reportKey, status, createdAt])
   @@index([tenantId, jobId])
   @@index([tenantId, fileId])
+}
+
+model PlatformPlan {
+  id            String                     @id @default(uuid())
+  name          String
+  code          String                     @unique
+  status        PlatformPlanStatus         @default(ACTIVE)
+  limitsJson    Json                       @default("{}")
+  priceMinor    Int?
+  currencyCode  String                     @default("NGN")
+  subscriptions TenantSubscription[]
+  createdAt     DateTime                   @default(now())
+  updatedAt     DateTime                   @updatedAt
+
+  @@index([status])
+}
+
+model TenantSubscription {
+  id                 String                   @id @default(uuid())
+  tenantId           String
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  platformPlanId     String
+  platformPlan       PlatformPlan             @relation(fields: [platformPlanId], references: [id], onDelete: Restrict)
+  status             TenantSubscriptionStatus @default(TRIAL)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  graceUntil         DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  @@index([tenantId, status, currentPeriodEnd])
+  @@index([platformPlanId, status])
+}
+
+model PlatformSubscriptionInvoice {
+  id             String                @id @default(uuid())
+  tenantId       String
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference      String
+  amountMinor    Int
+  currencyCode   String                @default("NGN")
+  status         PlatformInvoiceStatus @default(ISSUED)
+  dueDate        DateTime
+  confirmedPaidAt DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, status, dueDate])
 }
 
 model PriceList {
