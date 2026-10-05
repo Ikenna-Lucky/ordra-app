@@ -41,6 +41,7 @@ This is the first backend foundation. It includes:
 - Manual journal reversal with linked offsetting journals.
 - Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
 - Document render foundation with queued background job tracking for operational PDFs and files.
+- Document template foundation for tenant-owned printable document layouts and defaults.
 - Export job foundation with queued background job tracking for report and record exports.
 - Notification centre foundation for approval prompts, job updates and operational alerts.
 - Notification preference foundation for per-user in-app and email channel choices.
@@ -186,6 +187,10 @@ npm run start:dev
 - `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches` accepts a manual match to a customer or supplier payment.
 - `POST /api/finance/bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse` reverses an accepted reconciliation match.
 - `GET /api/document-renders` lists tenant document render jobs with their background job and file metadata.
+- `GET /api/document-renders/templates/list` lists active tenant document templates.
+- `POST /api/document-renders/templates` creates a tenant document template.
+- `PATCH /api/document-renders/templates/:templateId` updates a tenant document template.
+- `POST /api/document-renders/templates/:templateId/archive` archives a tenant document template.
 - `GET /api/document-renders/:renderId` returns one tenant document render job.
 - `POST /api/document-renders` queues a tenant document render for later worker processing.
 - `GET /api/exports` lists tenant export jobs with their background job and file metadata.

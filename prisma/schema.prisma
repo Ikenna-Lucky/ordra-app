@@ -162,6 +162,11 @@ enum DocumentRenderStatus {
   CANCELLED
 }
 
+enum DocumentTemplateStatus {
+  ACTIVE
+  ARCHIVED
+}
+
 enum NotificationType {
   APPROVAL_NEEDED
   LOW_STOCK
@@ -430,6 +435,7 @@ model Tenant {
   backgroundJobs              BackgroundJob[]
   exportJobs                  ExportJob[]
   documentRenders             DocumentRender[]
+  documentTemplates           DocumentTemplate[]
   notifications               Notification[]
   notificationPreferences     NotificationPreference[]
   savedReports                SavedReport[]
@@ -542,6 +548,7 @@ model User {
   postedJournals              Journal[]                    @relation("PostedJournals")
   createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
   createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
+  createdDocumentTemplates    DocumentTemplate[]            @relation("CreatedDocumentTemplates")
   notifications               Notification[]                @relation("UserNotifications")
   notificationPreferences     NotificationPreference[]       @relation("UserNotificationPreferences")
   createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
@@ -1080,6 +1087,27 @@ model DocumentRender {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, jobId])
   @@index([tenantId, fileId])
+}
+
+model DocumentTemplate {
+  id              String                   @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  documentType    DocumentRenderEntityType
+  name            String
+  version         Int                      @default(1)
+  status          DocumentTemplateStatus   @default(ACTIVE)
+  isDefault       Boolean                  @default(false)
+  contentJson     Json                     @default("{}")
+  createdByUserId String?
+  createdByUser   User?                    @relation("CreatedDocumentTemplates", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  archivedAt      DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  @@index([tenantId, documentType, status, isDefault])
+  @@index([tenantId, name, status])
+  @@index([tenantId, createdByUserId, createdAt])
 }
 
 model Notification {
