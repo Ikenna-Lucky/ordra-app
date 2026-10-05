@@ -2,6 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   AccountingPeriodStatus,
   BackgroundJobStatus,
+  BackgroundJobType,
+  ExportJobStatus,
+  ExportType,
   InvoiceStatus,
   JournalStatus,
   MembershipStatus,
@@ -18,6 +21,7 @@ import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
+import { RequestTenantExportDto } from './dto/request-tenant-export.dto';
 import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
 import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 
@@ -249,6 +253,62 @@ export class OperationsService {
     });
   }
 
+  requestTenantExport(context: TenantContext, dto: RequestTenantExportDto) {
+    const reason = dto.reason?.trim() || undefined;
+    const scopeJson = this.sanitizeJson(dto.scope ?? {});
+    const includeFiles = dto.includeFiles ?? true;
+
+    return this.prisma.$transaction(async (tx) => {
+      // The worker must still enforce tenant scope when it materializes this queued export.
+      const backgroundJob = await tx.backgroundJob.create({
+        data: {
+          tenantId: context.tenantId,
+          jobType: BackgroundJobType.EXPORT,
+          createdByUserId: context.userId,
+          payloadJson: {
+            exportType: ExportType.TENANT_EXPORT,
+            subject: 'Tenant data export',
+            includeFiles,
+            scope: scopeJson,
+          },
+        },
+      });
+
+      const exportJob = await tx.exportJob.create({
+        data: {
+          tenantId: context.tenantId,
+          exportType: ExportType.TENANT_EXPORT,
+          subject: 'Tenant data export',
+          filtersJson: {
+            includeFiles,
+            scope: scopeJson,
+          },
+          status: ExportJobStatus.QUEUED,
+          jobId: backgroundJob.id,
+        },
+        include: this.exportJobInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'TENANT_EXPORT_REQUESTED',
+          entityType: 'ExportJob',
+          entityId: exportJob.id,
+          metadata: {
+            backgroundJobId: backgroundJob.id,
+            includeFiles,
+            reason,
+            scope: scopeJson,
+          },
+        },
+      });
+
+      return exportJob;
+    });
+  }
+
   listSupportAccessGrants(context: TenantContext) {
     return this.prisma.supportAccessGrant.findMany({
       where: { tenantId: context.tenantId },
@@ -424,6 +484,13 @@ export class OperationsService {
       emailDispatches: { select: { id: true, recipientEmail: true, subject: true, status: true } },
       documentRenders: { select: { id: true, entityType: true, entityId: true, status: true } },
       reportSnapshots: { select: { id: true, reportKey: true, status: true } },
+    };
+  }
+
+  private exportJobInclude(): Prisma.ExportJobInclude {
+    return {
+      job: true,
+      file: true,
     };
   }
 

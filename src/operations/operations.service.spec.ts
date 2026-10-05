@@ -1,6 +1,9 @@
 import {
   AccountingPeriodStatus,
+  BackgroundJobType,
   BackgroundJobStatus,
+  ExportJobStatus,
+  ExportType,
   InvoiceStatus,
   JournalStatus,
   MembershipStatus,
@@ -220,6 +223,86 @@ describe('OperationsService', () => {
     });
   });
 
+  it('queues a tenant data export request with audit metadata', async () => {
+    const backgroundJob = { id: 'job_1' };
+    const exportJob = {
+      id: 'export_1',
+      tenantId: 'tenant_1',
+      exportType: ExportType.TENANT_EXPORT,
+      subject: 'Tenant data export',
+      jobId: 'job_1',
+    };
+    const tx = {
+      backgroundJob: {
+        create: jest.fn().mockResolvedValue(backgroundJob),
+      },
+      exportJob: {
+        create: jest.fn().mockResolvedValue(exportJob),
+      },
+      auditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new OperationsService(prisma as never);
+
+    await expect(
+      service.requestTenantExport(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        {
+          reason: '  Customer requested portability copy  ',
+          includeFiles: false,
+          scope: { modules: ['sales', 'finance'] },
+        },
+      ),
+    ).resolves.toBe(exportJob);
+
+    expect(tx.backgroundJob.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        jobType: BackgroundJobType.EXPORT,
+        createdByUserId: 'user_1',
+        payloadJson: {
+          exportType: ExportType.TENANT_EXPORT,
+          subject: 'Tenant data export',
+          includeFiles: false,
+          scope: { modules: ['sales', 'finance'] },
+        },
+      },
+    });
+    expect(tx.exportJob.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        exportType: ExportType.TENANT_EXPORT,
+        subject: 'Tenant data export',
+        filtersJson: {
+          includeFiles: false,
+          scope: { modules: ['sales', 'finance'] },
+        },
+        status: ExportJobStatus.QUEUED,
+        jobId: 'job_1',
+      },
+      include: exportJobInclude,
+    });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        userId: 'user_1',
+        action: 'TENANT_EXPORT_REQUESTED',
+        entityType: 'ExportJob',
+        entityId: 'export_1',
+        metadata: {
+          backgroundJobId: 'job_1',
+          includeFiles: false,
+          reason: 'Customer requested portability copy',
+          scope: { modules: ['sales', 'finance'] },
+        },
+      },
+    });
+  });
+
   it('revokes only a tenant-owned active support access grant', async () => {
     const tx = {
       supportAccessGrant: {
@@ -373,6 +456,11 @@ describe('OperationsService', () => {
 const supportAccessGrantInclude = {
   approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
   revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
+};
+
+const exportJobInclude = {
+  job: true,
+  file: true,
 };
 
 const retentionPolicyInclude = {

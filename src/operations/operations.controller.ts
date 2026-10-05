@@ -5,6 +5,7 @@ import { RequirePermission } from '../common/decorators/require-permission.decor
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
+import { RequestTenantExportDto } from './dto/request-tenant-export.dto';
 import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
 import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 import { OperationsService } from './operations.service';
@@ -42,6 +43,12 @@ export class OperationsController {
   @RequirePermission('operations.billing.read')
   listPlatformInvoices(@Req() request: Request) {
     return this.operations.listPlatformInvoices(tenantContextFromRequest(request));
+  }
+
+  @Post('tenant-export')
+  @RequirePermission('operations.data_export.manage')
+  requestTenantExport(@Req() request: Request, @Body() dto: RequestTenantExportDto) {
+    return this.operations.requestTenantExport(tenantContextFromRequest(request), dto);
   }
 
   @Get('support-access/grants')

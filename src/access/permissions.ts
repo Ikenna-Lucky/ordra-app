@@ -100,6 +100,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'View and manage tenant data retention policy settings.',
   },
   {
+    key: 'operations.data_export.manage',
+    description: 'Request tenant data exports for compliance and portability.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },

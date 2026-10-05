@@ -16,6 +16,7 @@ This is the first backend foundation. It includes:
 - Platform billing foundation for subscription and platform invoice visibility.
 - Support access grant foundation for time-bound, tenant-approved support sessions.
 - Retention policy foundation for tenant-owned retention settings without cleanup execution.
+- Tenant data export request foundation backed by queued export jobs.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
@@ -219,6 +220,7 @@ npm run start:dev
 - `GET /api/operations/usage-summary` returns tenant usage, workload and storage counters.
 - `GET /api/operations/subscription/current` returns the current tenant subscription and plan.
 - `GET /api/operations/subscription/invoices` lists tenant platform subscription invoices.
+- `POST /api/operations/tenant-export` queues a tenant data export request for later worker processing.
 - `GET /api/operations/support-access/grants` lists tenant-approved support access grants.
 - `POST /api/operations/support-access/grants` records a time-bound tenant support access approval.
 - `POST /api/operations/support-access/grants/:grantId/revoke` revokes an active support access approval.
