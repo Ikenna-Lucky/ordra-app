@@ -11,6 +11,7 @@ This is the first backend foundation. It includes:
 - Tenant, branch and warehouse foundation.
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
 - Tenant health summary for tenant-admin operational visibility.
+- Tenant usage summary for tenant-admin adoption, workload and storage visibility.
 - Background jobs console for tenant-admin operational troubleshooting.
 - Platform billing foundation for subscription and platform invoice visibility.
 - Opaque bearer sessions stored in PostgreSQL.
@@ -213,6 +214,7 @@ npm run start:dev
 - `POST /api/notifications/read-all` marks all current-user notifications as read.
 - `GET /api/operations/jobs` lists tenant background jobs with optional status and type filters.
 - `GET /api/operations/jobs/:jobId` returns one tenant background job detail.
+- `GET /api/operations/usage-summary` returns tenant usage, workload and storage counters.
 - `GET /api/operations/subscription/current` returns the current tenant subscription and plan.
 - `GET /api/operations/subscription/invoices` lists tenant platform subscription invoices.
 - `GET /api/reports/saved` lists active saved report definitions.

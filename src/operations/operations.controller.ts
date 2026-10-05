@@ -11,6 +11,12 @@ import { OperationsService } from './operations.service';
 export class OperationsController {
   constructor(private readonly operations: OperationsService) {}
 
+  @Get('usage-summary')
+  @RequirePermission('operations.usage.read')
+  getUsageSummary(@Req() request: Request) {
+    return this.operations.getUsageSummary(tenantContextFromRequest(request));
+  }
+
   @Get('jobs')
   @RequirePermission('operations.jobs.read')
   listBackgroundJobs(@Req() request: Request, @Query() query: BackgroundJobQueryDto) {
