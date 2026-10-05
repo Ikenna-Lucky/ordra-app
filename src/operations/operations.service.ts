@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   AccountingPeriodStatus,
   BackgroundJobStatus,
@@ -6,14 +6,18 @@ import {
   JournalStatus,
   MembershipStatus,
   PartnerType,
+  Prisma,
   ProductType,
   PurchaseOrderStatus,
   SalesOrderStatus,
+  SupportAccessGrantStatus,
   SupplierBillStatus,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
+import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
+import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
 
 @Injectable()
 export class OperationsService {
@@ -243,6 +247,113 @@ export class OperationsService {
     });
   }
 
+  listSupportAccessGrants(context: TenantContext) {
+    return this.prisma.supportAccessGrant.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.supportAccessGrantInclude(),
+      orderBy: [{ status: 'asc' }, { expiresAt: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async createSupportAccessGrant(context: TenantContext, dto: CreateSupportAccessGrantDto) {
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Support access reason is required.');
+    }
+
+    const expiresAt = new Date(dto.expiresAt);
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
+      throw new BadRequestException('Support access expiry must be in the future.');
+    }
+
+    const scopeJson = this.sanitizeJson(dto.scope ?? {});
+    const supportOperatorEmail = dto.supportOperatorEmail?.trim().toLowerCase() || undefined;
+
+    return this.prisma.$transaction(async (tx) => {
+      // This grant records tenant approval only; it does not bypass membership or RBAC checks.
+      const grant = await tx.supportAccessGrant.create({
+        data: {
+          tenantId: context.tenantId,
+          supportOperatorEmail,
+          reason,
+          scopeJson,
+          expiresAt,
+          approvedByTenantUserId: context.userId,
+        },
+        include: this.supportAccessGrantInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SUPPORT_ACCESS_GRANTED',
+          entityType: 'SupportAccessGrant',
+          entityId: grant.id,
+          metadata: {
+            supportOperatorEmail: grant.supportOperatorEmail,
+            expiresAt: grant.expiresAt.toISOString(),
+            scope: grant.scopeJson,
+          },
+        },
+      });
+
+      return grant;
+    });
+  }
+
+  async revokeSupportAccessGrant(
+    context: TenantContext,
+    grantId: string,
+    dto: RevokeSupportAccessGrantDto,
+  ) {
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Support access revoke reason is required.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const grant = await tx.supportAccessGrant.findFirst({
+        where: { id: grantId, tenantId: context.tenantId },
+      });
+
+      if (!grant) {
+        throw new NotFoundException('Support access grant not found for this tenant.');
+      }
+
+      if (grant.status !== SupportAccessGrantStatus.ACTIVE) {
+        throw new BadRequestException('Only active support access grants can be revoked.');
+      }
+
+      const revokedGrant = await tx.supportAccessGrant.update({
+        where: { id: grant.id },
+        data: {
+          status: SupportAccessGrantStatus.REVOKED,
+          revokedAt: new Date(),
+          revokedByTenantUserId: context.userId,
+          revokeReason: reason,
+        },
+        include: this.supportAccessGrantInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SUPPORT_ACCESS_REVOKED',
+          entityType: 'SupportAccessGrant',
+          entityId: revokedGrant.id,
+          metadata: {
+            supportOperatorEmail: revokedGrant.supportOperatorEmail,
+            revokeReason: reason,
+          },
+        },
+      });
+
+      return revokedGrant;
+    });
+  }
+
   private backgroundJobInclude() {
     return {
       createdByUser: { select: { id: true, email: true, displayName: true } },
@@ -252,6 +363,18 @@ export class OperationsService {
       documentRenders: { select: { id: true, entityType: true, entityId: true, status: true } },
       reportSnapshots: { select: { id: true, reportKey: true, status: true } },
     };
+  }
+
+  private supportAccessGrantInclude(): Prisma.SupportAccessGrantInclude {
+    return {
+      approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
+      revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
+    };
+  }
+
+  private sanitizeJson(value: Record<string, unknown>): Prisma.InputJsonObject {
+    const serialized = JSON.stringify(value);
+    return JSON.parse(serialized) as Prisma.InputJsonObject;
   }
 
   private backgroundJobStatusCounts(

@@ -157,4 +157,128 @@ describe('OperationsService', () => {
       ]),
     );
   });
+
+  it('creates a tenant-approved support access grant with an audit event', async () => {
+    const createdGrant = {
+      id: 'grant_1',
+      tenantId: 'tenant_1',
+      supportOperatorEmail: 'support@ordra.test',
+      reason: 'Investigate failed export job',
+      scopeJson: { records: ['exports'] },
+      expiresAt: new Date('2099-01-01T10:00:00.000Z'),
+    };
+    const tx = {
+      supportAccessGrant: {
+        create: jest.fn().mockResolvedValue(createdGrant),
+      },
+      auditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new OperationsService(prisma as never);
+
+    await expect(
+      service.createSupportAccessGrant(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        {
+          supportOperatorEmail: 'Support@Ordra.Test',
+          reason: '  Investigate failed export job  ',
+          scope: { records: ['exports'] },
+          expiresAt: '2099-01-01T10:00:00.000Z',
+        },
+      ),
+    ).resolves.toBe(createdGrant);
+
+    expect(tx.supportAccessGrant.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        supportOperatorEmail: 'support@ordra.test',
+        reason: 'Investigate failed export job',
+        scopeJson: { records: ['exports'] },
+        expiresAt: new Date('2099-01-01T10:00:00.000Z'),
+        approvedByTenantUserId: 'user_1',
+      },
+      include: supportAccessGrantInclude,
+    });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        userId: 'user_1',
+        action: 'SUPPORT_ACCESS_GRANTED',
+        entityType: 'SupportAccessGrant',
+        entityId: 'grant_1',
+        metadata: {
+          supportOperatorEmail: 'support@ordra.test',
+          expiresAt: '2099-01-01T10:00:00.000Z',
+          scope: { records: ['exports'] },
+        },
+      },
+    });
+  });
+
+  it('revokes only a tenant-owned active support access grant', async () => {
+    const tx = {
+      supportAccessGrant: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'grant_1',
+          tenantId: 'tenant_1',
+          status: 'ACTIVE',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'grant_1',
+          tenantId: 'tenant_1',
+          supportOperatorEmail: 'support@ordra.test',
+          revokeReason: 'Issue resolved',
+        }),
+      },
+      auditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new OperationsService(prisma as never);
+
+    await service.revokeSupportAccessGrant(
+      { tenantId: 'tenant_1', userId: 'user_1' },
+      'grant_1',
+      { reason: ' Issue resolved ' },
+    );
+
+    expect(tx.supportAccessGrant.findFirst).toHaveBeenCalledWith({
+      where: { id: 'grant_1', tenantId: 'tenant_1' },
+    });
+    expect(tx.supportAccessGrant.update).toHaveBeenCalledWith({
+      where: { id: 'grant_1' },
+      data: {
+        status: 'REVOKED',
+        revokedAt: expect.any(Date) as Date,
+        revokedByTenantUserId: 'user_1',
+        revokeReason: 'Issue resolved',
+      },
+      include: supportAccessGrantInclude,
+    });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        userId: 'user_1',
+        action: 'SUPPORT_ACCESS_REVOKED',
+        entityType: 'SupportAccessGrant',
+        entityId: 'grant_1',
+        metadata: {
+          supportOperatorEmail: 'support@ordra.test',
+          revokeReason: 'Issue resolved',
+        },
+      },
+    });
+  });
 });
+
+const supportAccessGrantInclude = {
+  approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
+  revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
+};

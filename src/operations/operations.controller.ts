@@ -1,9 +1,11 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
+import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
+import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
 import { OperationsService } from './operations.service';
 
 @UseGuards(AccessGuard)
@@ -39,5 +41,30 @@ export class OperationsController {
   @RequirePermission('operations.billing.read')
   listPlatformInvoices(@Req() request: Request) {
     return this.operations.listPlatformInvoices(tenantContextFromRequest(request));
+  }
+
+  @Get('support-access/grants')
+  @RequirePermission('operations.support_access.manage')
+  listSupportAccessGrants(@Req() request: Request) {
+    return this.operations.listSupportAccessGrants(tenantContextFromRequest(request));
+  }
+
+  @Post('support-access/grants')
+  @RequirePermission('operations.support_access.manage')
+  createSupportAccessGrant(
+    @Req() request: Request,
+    @Body() dto: CreateSupportAccessGrantDto,
+  ) {
+    return this.operations.createSupportAccessGrant(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('support-access/grants/:grantId/revoke')
+  @RequirePermission('operations.support_access.manage')
+  revokeSupportAccessGrant(
+    @Req() request: Request,
+    @Param('grantId') grantId: string,
+    @Body() dto: RevokeSupportAccessGrantDto,
+  ) {
+    return this.operations.revokeSupportAccessGrant(tenantContextFromRequest(request), grantId, dto);
   }
 }

@@ -92,6 +92,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'View tenant usage, workload and storage summary metrics.',
   },
   {
+    key: 'operations.support_access.manage',
+    description: 'Create, view and revoke tenant-approved platform support access grants.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },
