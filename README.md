@@ -42,6 +42,7 @@ This is the first backend foundation. It includes:
 - Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
 - Document render foundation with queued background job tracking for operational PDFs and files.
 - Export job foundation with queued background job tracking for report and record exports.
+- Notification centre foundation for approval prompts, job updates and operational alerts.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -188,6 +189,10 @@ npm run start:dev
 - `GET /api/exports` lists tenant export jobs with their background job and file metadata.
 - `GET /api/exports/:exportJobId` returns one tenant export job.
 - `POST /api/exports` queues a tenant export job for later worker processing.
+- `GET /api/notifications` lists the current user's tenant notifications.
+- `GET /api/notifications/unread-count` returns the current user's unread notification count.
+- `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
+- `POST /api/notifications/read-all` marks all current-user notifications as read.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

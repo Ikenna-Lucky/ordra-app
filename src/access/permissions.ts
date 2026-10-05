@@ -72,6 +72,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Request and inspect generated operational documents.',
   },
   {
+    key: 'notifications.read',
+    description: 'View and manage personal notification centre items.',
+  },
+  {
     key: 'exports.manage',
     description: 'Request and inspect tenant report and record exports.',
   },

@@ -162,6 +162,16 @@ enum DocumentRenderStatus {
   CANCELLED
 }
 
+enum NotificationType {
+  APPROVAL_NEEDED
+  LOW_STOCK
+  OVERDUE_BALANCE
+  JOB_DONE
+  JOB_FAILED
+  DOCUMENT_READY
+  SYSTEM_ALERT
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -400,6 +410,7 @@ model Tenant {
   backgroundJobs              BackgroundJob[]
   exportJobs                  ExportJob[]
   documentRenders             DocumentRender[]
+  notifications               Notification[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -509,6 +520,7 @@ model User {
   postedJournals              Journal[]                    @relation("PostedJournals")
   createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
   createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
+  notifications               Notification[]                @relation("UserNotifications")
 }
 
 model Membership {
@@ -1044,6 +1056,26 @@ model DocumentRender {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, jobId])
   @@index([tenantId, fileId])
+}
+
+model Notification {
+  id              String           @id @default(uuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipientUserId String
+  recipientUser   User             @relation("UserNotifications", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  notificationType NotificationType
+  title           String
+  body            String
+  entityType      String?
+  entityId        String?
+  readAt          DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([tenantId, recipientUserId, readAt, createdAt])
+  @@index([tenantId, notificationType, createdAt])
+  @@index([tenantId, entityType, entityId])
 }
 
 model PriceList {
