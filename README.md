@@ -43,6 +43,7 @@ This is the first backend foundation. It includes:
 - Document render foundation with queued background job tracking for operational PDFs and files.
 - Export job foundation with queued background job tracking for report and record exports.
 - Notification centre foundation for approval prompts, job updates and operational alerts.
+- Saved report definition foundation for reusable report views and future schedules.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -193,6 +194,11 @@ npm run start:dev
 - `GET /api/notifications/unread-count` returns the current user's unread notification count.
 - `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
 - `POST /api/notifications/read-all` marks all current-user notifications as read.
+- `GET /api/reports/saved` lists active saved report definitions.
+- `GET /api/reports/saved/:savedReportId` returns one active saved report definition.
+- `POST /api/reports/saved` creates a saved report definition.
+- `PATCH /api/reports/saved/:savedReportId` updates a saved report definition.
+- `POST /api/reports/saved/:savedReportId/archive` archives a saved report definition without deleting history.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

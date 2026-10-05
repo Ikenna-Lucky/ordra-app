@@ -172,6 +172,26 @@ enum NotificationType {
   SYSTEM_ALERT
 }
 
+enum SavedReportKey {
+  STOCK_AVAILABILITY
+  STOCK_VALUATION
+  SALES_CONTROL_SUMMARY
+  SALES_FULFILMENT_EXCEPTIONS
+  RECEIVABLES_AGING
+  PURCHASING_CONTROL_SUMMARY
+  PURCHASING_EXCEPTIONS
+  PAYABLES_AGING
+  TRIAL_BALANCE
+  ACCOUNT_LEDGER
+  CASH_NOT_RECONCILED
+  SHIPPED_NOT_INVOICED
+}
+
+enum SavedReportStatus {
+  ACTIVE
+  ARCHIVED
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -411,6 +431,7 @@ model Tenant {
   exportJobs                  ExportJob[]
   documentRenders             DocumentRender[]
   notifications               Notification[]
+  savedReports                SavedReport[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -521,6 +542,7 @@ model User {
   createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
   createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
   notifications               Notification[]                @relation("UserNotifications")
+  createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
 }
 
 model Membership {
@@ -1076,6 +1098,26 @@ model Notification {
   @@index([tenantId, recipientUserId, readAt, createdAt])
   @@index([tenantId, notificationType, createdAt])
   @@index([tenantId, entityType, entityId])
+}
+
+model SavedReport {
+  id              String            @id @default(uuid())
+  tenantId        String
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  name            String
+  reportKey       SavedReportKey
+  filtersJson     Json              @default("{}")
+  status          SavedReportStatus @default(ACTIVE)
+  isShared        Boolean           @default(false)
+  createdByUserId String?
+  createdByUser   User?             @relation("CreatedSavedReports", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  archivedAt      DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([tenantId, name])
+  @@index([tenantId, reportKey, status, createdAt])
+  @@index([tenantId, createdByUserId, status])
 }
 
 model PriceList {

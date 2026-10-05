@@ -16,6 +16,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
+import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
@@ -55,6 +56,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     DocumentRendersModule,
     ExportsModule,
     NotificationsModule,
+    ReportsModule,
     AuditModule,
     IdempotencyModule,
   ],
