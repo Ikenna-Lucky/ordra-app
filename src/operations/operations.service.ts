@@ -1,0 +1,544 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  AccountingPeriodStatus,
+  BackgroundJobStatus,
+  BackgroundJobType,
+  ExportJobStatus,
+  ExportType,
+  InvoiceStatus,
+  JournalStatus,
+  MembershipStatus,
+  PartnerType,
+  Prisma,
+  ProductType,
+  PurchaseOrderStatus,
+  SalesOrderStatus,
+  SupportAccessGrantStatus,
+  SupplierBillStatus,
+  TenantRetentionSubject,
+} from '@prisma/client';
+import { PrismaService } from '../database/prisma.service';
+import { TenantContext } from '../tenancy/tenancy.service';
+import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
+import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
+import { RequestTenantExportDto } from './dto/request-tenant-export.dto';
+import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
+import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
+
+@Injectable()
+export class OperationsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async getUsageSummary(context: TenantContext) {
+    const tenantWhere = { tenantId: context.tenantId };
+    const activeWhere = { ...tenantWhere, isActive: true };
+
+    const [
+      activeMemberships,
+      invitedMemberships,
+      disabledMemberships,
+      activeBranches,
+      activeWarehouses,
+      stockedProducts,
+      serviceProducts,
+      activeCustomers,
+      activeSuppliers,
+      stockBalanceRows,
+      stockBalanceProducts,
+      openSalesOrders,
+      openPurchaseOrders,
+      draftInvoices,
+      postedInvoices,
+      draftSupplierBills,
+      postedSupplierBills,
+      openAccountingPeriods,
+      lockedAccountingPeriods,
+      postedJournals,
+      backgroundJobsByStatus,
+      exportJobs,
+      documentRenders,
+      emailDispatches,
+      reportSnapshots,
+      storedFiles,
+      storedFileSize,
+    ] = await Promise.all([
+      this.prisma.membership.count({
+        where: { ...tenantWhere, status: MembershipStatus.ACTIVE },
+      }),
+      this.prisma.membership.count({
+        where: { ...tenantWhere, status: MembershipStatus.INVITED },
+      }),
+      this.prisma.membership.count({
+        where: { ...tenantWhere, status: MembershipStatus.DISABLED },
+      }),
+      this.prisma.branch.count({ where: activeWhere }),
+      this.prisma.warehouse.count({ where: activeWhere }),
+      this.prisma.product.count({
+        where: { ...activeWhere, productType: ProductType.STOCKED },
+      }),
+      this.prisma.product.count({
+        where: { ...activeWhere, productType: ProductType.SERVICE },
+      }),
+      this.prisma.partner.count({
+        where: {
+          ...activeWhere,
+          partnerType: { in: [PartnerType.CUSTOMER, PartnerType.BOTH] },
+        },
+      }),
+      this.prisma.partner.count({
+        where: {
+          ...activeWhere,
+          partnerType: { in: [PartnerType.SUPPLIER, PartnerType.BOTH] },
+        },
+      }),
+      this.prisma.stockBalance.count({ where: tenantWhere }),
+      this.prisma.stockBalance.groupBy({
+        by: ['productId'],
+        where: tenantWhere,
+        _count: { productId: true },
+      }),
+      this.prisma.salesOrder.count({
+        where: {
+          ...tenantWhere,
+          status: {
+            in: [
+              SalesOrderStatus.DRAFT,
+              SalesOrderStatus.AWAITING_APPROVAL,
+              SalesOrderStatus.APPROVED,
+              SalesOrderStatus.PARTIALLY_FULFILLED,
+            ],
+          },
+        },
+      }),
+      this.prisma.purchaseOrder.count({
+        where: {
+          ...tenantWhere,
+          status: {
+            in: [
+              PurchaseOrderStatus.DRAFT,
+              PurchaseOrderStatus.AWAITING_APPROVAL,
+              PurchaseOrderStatus.APPROVED,
+              PurchaseOrderStatus.PARTIALLY_RECEIVED,
+            ],
+          },
+        },
+      }),
+      this.prisma.invoice.count({ where: { ...tenantWhere, status: InvoiceStatus.DRAFT } }),
+      this.prisma.invoice.count({ where: { ...tenantWhere, status: InvoiceStatus.POSTED } }),
+      this.prisma.supplierBill.count({
+        where: { ...tenantWhere, status: SupplierBillStatus.DRAFT },
+      }),
+      this.prisma.supplierBill.count({
+        where: { ...tenantWhere, status: SupplierBillStatus.POSTED },
+      }),
+      this.prisma.accountingPeriod.count({
+        where: { ...tenantWhere, status: AccountingPeriodStatus.OPEN },
+      }),
+      this.prisma.accountingPeriod.count({
+        where: { ...tenantWhere, status: AccountingPeriodStatus.LOCKED },
+      }),
+      this.prisma.journal.count({ where: { ...tenantWhere, status: JournalStatus.POSTED } }),
+      this.prisma.backgroundJob.groupBy({
+        by: ['status'],
+        where: tenantWhere,
+        _count: { status: true },
+      }),
+      this.prisma.exportJob.count({ where: tenantWhere }),
+      this.prisma.documentRender.count({ where: tenantWhere }),
+      this.prisma.emailDispatch.count({ where: tenantWhere }),
+      this.prisma.reportSnapshot.count({ where: tenantWhere }),
+      this.prisma.storedFile.count({ where: tenantWhere }),
+      this.prisma.storedFile.aggregate({
+        where: tenantWhere,
+        _sum: { sizeBytes: true },
+      }),
+    ]);
+
+    return {
+      tenantId: context.tenantId,
+      generatedAt: new Date().toISOString(),
+      users: {
+        activeMemberships,
+        invitedMemberships,
+        disabledMemberships,
+      },
+      structure: {
+        activeBranches,
+        activeWarehouses,
+      },
+      masterData: {
+        stockedProducts,
+        serviceProducts,
+        activeCustomers,
+        activeSuppliers,
+      },
+      inventory: {
+        stockBalanceRows,
+        productsWithStockBalances: stockBalanceProducts.length,
+      },
+      operations: {
+        openSalesOrders,
+        openPurchaseOrders,
+        draftInvoices,
+        postedInvoices,
+        draftSupplierBills,
+        postedSupplierBills,
+      },
+      finance: {
+        openAccountingPeriods,
+        lockedAccountingPeriods,
+        postedJournals,
+      },
+      workload: {
+        backgroundJobs: this.backgroundJobStatusCounts(backgroundJobsByStatus),
+        exportJobs,
+        documentRenders,
+        emailDispatches,
+        reportSnapshots,
+      },
+      storage: {
+        storedFiles,
+        storedFileSizeBytes: storedFileSize._sum.sizeBytes ?? 0,
+      },
+    };
+  }
+
+  listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
+    return this.prisma.backgroundJob.findMany({
+      where: {
+        tenantId: context.tenantId,
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.jobType ? { jobType: query.jobType } : {}),
+      },
+      include: this.backgroundJobInclude(),
+      orderBy: { createdAt: 'desc' },
+      take: query.take ?? 50,
+    });
+  }
+
+  async getBackgroundJob(context: TenantContext, jobId: string) {
+    const job = await this.prisma.backgroundJob.findFirst({
+      where: {
+        id: jobId,
+        tenantId: context.tenantId,
+      },
+      include: this.backgroundJobInclude(),
+    });
+
+    if (!job) {
+      throw new NotFoundException('Background job not found for this tenant.');
+    }
+
+    return job;
+  }
+
+  async getCurrentSubscription(context: TenantContext) {
+    const subscription = await this.prisma.tenantSubscription.findFirst({
+      where: { tenantId: context.tenantId },
+      include: { platformPlan: true },
+      orderBy: { currentPeriodEnd: 'desc' },
+    });
+
+    if (!subscription) {
+      throw new NotFoundException('Tenant subscription not found.');
+    }
+
+    return subscription;
+  }
+
+  listPlatformInvoices(context: TenantContext) {
+    return this.prisma.platformSubscriptionInvoice.findMany({
+      where: { tenantId: context.tenantId },
+      orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  requestTenantExport(context: TenantContext, dto: RequestTenantExportDto) {
+    const reason = dto.reason?.trim() || undefined;
+    const scopeJson = this.sanitizeJson(dto.scope ?? {});
+    const includeFiles = dto.includeFiles ?? true;
+
+    return this.prisma.$transaction(async (tx) => {
+      // The worker must still enforce tenant scope when it materializes this queued export.
+      const backgroundJob = await tx.backgroundJob.create({
+        data: {
+          tenantId: context.tenantId,
+          jobType: BackgroundJobType.EXPORT,
+          createdByUserId: context.userId,
+          payloadJson: {
+            exportType: ExportType.TENANT_EXPORT,
+            subject: 'Tenant data export',
+            includeFiles,
+            scope: scopeJson,
+          },
+        },
+      });
+
+      const exportJob = await tx.exportJob.create({
+        data: {
+          tenantId: context.tenantId,
+          exportType: ExportType.TENANT_EXPORT,
+          subject: 'Tenant data export',
+          filtersJson: {
+            includeFiles,
+            scope: scopeJson,
+          },
+          status: ExportJobStatus.QUEUED,
+          jobId: backgroundJob.id,
+        },
+        include: this.exportJobInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'TENANT_EXPORT_REQUESTED',
+          entityType: 'ExportJob',
+          entityId: exportJob.id,
+          metadata: {
+            backgroundJobId: backgroundJob.id,
+            includeFiles,
+            reason,
+            scope: scopeJson,
+          },
+        },
+      });
+
+      return exportJob;
+    });
+  }
+
+  listSupportAccessGrants(context: TenantContext) {
+    return this.prisma.supportAccessGrant.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.supportAccessGrantInclude(),
+      orderBy: [{ status: 'asc' }, { expiresAt: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async createSupportAccessGrant(context: TenantContext, dto: CreateSupportAccessGrantDto) {
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Support access reason is required.');
+    }
+
+    const expiresAt = new Date(dto.expiresAt);
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
+      throw new BadRequestException('Support access expiry must be in the future.');
+    }
+
+    const scopeJson = this.sanitizeJson(dto.scope ?? {});
+    const supportOperatorEmail = dto.supportOperatorEmail?.trim().toLowerCase() || undefined;
+
+    return this.prisma.$transaction(async (tx) => {
+      // This grant records tenant approval only; it does not bypass membership or RBAC checks.
+      const grant = await tx.supportAccessGrant.create({
+        data: {
+          tenantId: context.tenantId,
+          supportOperatorEmail,
+          reason,
+          scopeJson,
+          expiresAt,
+          approvedByTenantUserId: context.userId,
+        },
+        include: this.supportAccessGrantInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SUPPORT_ACCESS_GRANTED',
+          entityType: 'SupportAccessGrant',
+          entityId: grant.id,
+          metadata: {
+            supportOperatorEmail: grant.supportOperatorEmail,
+            expiresAt: grant.expiresAt.toISOString(),
+            scope: grant.scopeJson,
+          },
+        },
+      });
+
+      return grant;
+    });
+  }
+
+  async revokeSupportAccessGrant(
+    context: TenantContext,
+    grantId: string,
+    dto: RevokeSupportAccessGrantDto,
+  ) {
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Support access revoke reason is required.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const grant = await tx.supportAccessGrant.findFirst({
+        where: { id: grantId, tenantId: context.tenantId },
+      });
+
+      if (!grant) {
+        throw new NotFoundException('Support access grant not found for this tenant.');
+      }
+
+      if (grant.status !== SupportAccessGrantStatus.ACTIVE) {
+        throw new BadRequestException('Only active support access grants can be revoked.');
+      }
+
+      const revokedGrant = await tx.supportAccessGrant.update({
+        where: { id: grant.id },
+        data: {
+          status: SupportAccessGrantStatus.REVOKED,
+          revokedAt: new Date(),
+          revokedByTenantUserId: context.userId,
+          revokeReason: reason,
+        },
+        include: this.supportAccessGrantInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'SUPPORT_ACCESS_REVOKED',
+          entityType: 'SupportAccessGrant',
+          entityId: revokedGrant.id,
+          metadata: {
+            supportOperatorEmail: revokedGrant.supportOperatorEmail,
+            revokeReason: reason,
+          },
+        },
+      });
+
+      return revokedGrant;
+    });
+  }
+
+  listRetentionPolicies(context: TenantContext) {
+    return this.prisma.tenantRetentionPolicy.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.retentionPolicyInclude(),
+      orderBy: { subject: 'asc' },
+    });
+  }
+
+  async upsertRetentionPolicy(context: TenantContext, dto: UpsertRetentionPolicyDto) {
+    this.validateRetentionWindow(dto.subject, dto.retainForDays);
+    const notes = dto.notes?.trim() || undefined;
+
+    return this.prisma.$transaction(async (tx) => {
+      // Policies are configuration only in this phase; cleanup workers must re-check legalHold later.
+      const policy = await tx.tenantRetentionPolicy.upsert({
+        where: {
+          tenantId_subject: {
+            tenantId: context.tenantId,
+            subject: dto.subject,
+          },
+        },
+        create: {
+          tenantId: context.tenantId,
+          subject: dto.subject,
+          retainForDays: dto.retainForDays,
+          isEnabled: dto.isEnabled ?? true,
+          legalHold: dto.legalHold ?? false,
+          notes,
+          updatedByUserId: context.userId,
+        },
+        update: {
+          retainForDays: dto.retainForDays,
+          isEnabled: dto.isEnabled ?? true,
+          legalHold: dto.legalHold ?? false,
+          notes,
+          updatedByUserId: context.userId,
+        },
+        include: this.retentionPolicyInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'RETENTION_POLICY_UPSERTED',
+          entityType: 'TenantRetentionPolicy',
+          entityId: policy.id,
+          metadata: {
+            subject: policy.subject,
+            retainForDays: policy.retainForDays,
+            isEnabled: policy.isEnabled,
+            legalHold: policy.legalHold,
+          },
+        },
+      });
+
+      return policy;
+    });
+  }
+
+  private backgroundJobInclude() {
+    return {
+      createdByUser: { select: { id: true, email: true, displayName: true } },
+      // Linked records explain why a job exists without letting this console mutate worker state.
+      exportJobs: { select: { id: true, exportType: true, subject: true, status: true } },
+      emailDispatches: { select: { id: true, recipientEmail: true, subject: true, status: true } },
+      documentRenders: { select: { id: true, entityType: true, entityId: true, status: true } },
+      reportSnapshots: { select: { id: true, reportKey: true, status: true } },
+    };
+  }
+
+  private exportJobInclude(): Prisma.ExportJobInclude {
+    return {
+      job: true,
+      file: true,
+    };
+  }
+
+  private supportAccessGrantInclude(): Prisma.SupportAccessGrantInclude {
+    return {
+      approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
+      revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
+    };
+  }
+
+  private retentionPolicyInclude(): Prisma.TenantRetentionPolicyInclude {
+    return {
+      updatedByUser: { select: { id: true, email: true, displayName: true } },
+    };
+  }
+
+  private validateRetentionWindow(subject: TenantRetentionSubject, retainForDays: number) {
+    if (
+      subject === TenantRetentionSubject.AUDIT_EVENTS ||
+      subject === TenantRetentionSubject.SUPPORT_ACCESS_GRANTS
+    ) {
+      if (retainForDays < 365) {
+        throw new BadRequestException('Audit and support access records must be retained for at least 365 days.');
+      }
+    }
+  }
+
+  private sanitizeJson(value: Record<string, unknown>): Prisma.InputJsonObject {
+    const serialized = JSON.stringify(value);
+    return JSON.parse(serialized) as Prisma.InputJsonObject;
+  }
+
+  private backgroundJobStatusCounts(
+    rows: Array<{ status: BackgroundJobStatus; _count: { status: number } }>,
+  ) {
+    return {
+      queued: this.countForStatus(rows, BackgroundJobStatus.QUEUED),
+      running: this.countForStatus(rows, BackgroundJobStatus.RUNNING),
+      completed: this.countForStatus(rows, BackgroundJobStatus.COMPLETED),
+      failed: this.countForStatus(rows, BackgroundJobStatus.FAILED),
+      cancelled: this.countForStatus(rows, BackgroundJobStatus.CANCELLED),
+    };
+  }
+
+  private countForStatus(
+    rows: Array<{ status: BackgroundJobStatus; _count: { status: number } }>,
+    status: BackgroundJobStatus,
+  ) {
+    return rows.find((row) => row.status === status)?._count.status ?? 0;
+  }
+}

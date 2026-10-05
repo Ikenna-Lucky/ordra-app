@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { BackgroundJobStatus, EmailDispatchStatus } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
@@ -136,6 +137,94 @@ export class TenantsService {
     }
 
     return tenant;
+  }
+
+  async getHealthSummary(context: TenantContext) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        countryCode: true,
+        baseCurrency: true,
+        createdAt: true,
+      },
+    });
+
+    if (!tenant) {
+      throw new NotFoundException('Tenant not found.');
+    }
+
+    const [
+      activeMembershipCount,
+      disabledMembershipCount,
+      branchCount,
+      warehouseCount,
+      failedJobCount,
+      queuedJobCount,
+      failedEmailDispatchCount,
+      queuedExportCount,
+      queuedDocumentRenderCount,
+      queuedReportSnapshotCount,
+    ] = await Promise.all([
+      this.prisma.membership.count({
+        where: { tenantId: context.tenantId, status: 'ACTIVE' },
+      }),
+      this.prisma.membership.count({
+        where: { tenantId: context.tenantId, status: 'DISABLED' },
+      }),
+      this.prisma.branch.count({
+        where: { tenantId: context.tenantId, isActive: true },
+      }),
+      this.prisma.warehouse.count({
+        where: { tenantId: context.tenantId, isActive: true },
+      }),
+      this.prisma.backgroundJob.count({
+        where: { tenantId: context.tenantId, status: BackgroundJobStatus.FAILED },
+      }),
+      this.prisma.backgroundJob.count({
+        where: { tenantId: context.tenantId, status: BackgroundJobStatus.QUEUED },
+      }),
+      this.prisma.emailDispatch.count({
+        where: { tenantId: context.tenantId, status: EmailDispatchStatus.FAILED },
+      }),
+      this.prisma.exportJob.count({
+        where: { tenantId: context.tenantId, status: 'QUEUED' },
+      }),
+      this.prisma.documentRender.count({
+        where: { tenantId: context.tenantId, status: 'QUEUED' },
+      }),
+      this.prisma.reportSnapshot.count({
+        where: { tenantId: context.tenantId, status: 'QUEUED' },
+      }),
+    ]);
+
+    // This is a tenant-admin view today; platform-wide health requires separate platform auth.
+    return {
+      tenant,
+      users: {
+        activeMembershipCount,
+        disabledMembershipCount,
+      },
+      structure: {
+        branchCount,
+        warehouseCount,
+      },
+      jobs: {
+        failedJobCount,
+        queuedJobCount,
+      },
+      communication: {
+        failedEmailDispatchCount,
+      },
+      queuedWork: {
+        queuedExportCount,
+        queuedDocumentRenderCount,
+        queuedReportSnapshotCount,
+      },
+    };
   }
 
   async createBranch(context: TenantContext, dto: CreateBranchDto) {

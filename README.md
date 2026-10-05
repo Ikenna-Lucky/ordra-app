@@ -10,6 +10,13 @@ This is the first backend foundation. It includes:
 - PostgreSQL Prisma schema.
 - Tenant, branch and warehouse foundation.
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
+- Tenant health summary for tenant-admin operational visibility.
+- Tenant usage summary for tenant-admin adoption, workload and storage visibility.
+- Background jobs console for tenant-admin operational troubleshooting.
+- Platform billing foundation for subscription and platform invoice visibility.
+- Support access grant foundation for time-bound, tenant-approved support sessions.
+- Retention policy foundation for tenant-owned retention settings without cleanup execution.
+- Tenant data export request foundation backed by queued export jobs.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
@@ -47,6 +54,7 @@ This is the first backend foundation. It includes:
 - Notification centre foundation for approval prompts, job updates and operational alerts.
 - Notification preference foundation for per-user in-app and email channel choices.
 - Saved report definition foundation for reusable report views and future schedules.
+- Report snapshot foundation with queued background job tracking for generated report outputs.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
 - Customer credit note posting to balanced sales returns, tax and receivables journals.
@@ -76,6 +84,7 @@ npm run start:dev
 - `GET /api/auth/me` returns the current bearer-session context.
 - `POST /api/auth/logout` revokes the current session.
 - `GET /api/tenants/current/structure` returns current tenant branches and warehouses.
+- `GET /api/tenants/current/health-summary` returns tenant operational health counters.
 - `POST /api/tenants/current/branches` creates a branch.
 - `POST /api/tenants/current/warehouses` creates a warehouse.
 - `GET /api/access/permissions` lists permissions.
@@ -206,11 +215,25 @@ npm run start:dev
 - `POST /api/notifications/preferences` creates or updates one current-user notification preference.
 - `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
 - `POST /api/notifications/read-all` marks all current-user notifications as read.
+- `GET /api/operations/jobs` lists tenant background jobs with optional status and type filters.
+- `GET /api/operations/jobs/:jobId` returns one tenant background job detail.
+- `GET /api/operations/usage-summary` returns tenant usage, workload and storage counters.
+- `GET /api/operations/subscription/current` returns the current tenant subscription and plan.
+- `GET /api/operations/subscription/invoices` lists tenant platform subscription invoices.
+- `POST /api/operations/tenant-export` queues a tenant data export request for later worker processing.
+- `GET /api/operations/support-access/grants` lists tenant-approved support access grants.
+- `POST /api/operations/support-access/grants` records a time-bound tenant support access approval.
+- `POST /api/operations/support-access/grants/:grantId/revoke` revokes an active support access approval.
+- `GET /api/operations/retention-policies` lists tenant retention policy settings.
+- `POST /api/operations/retention-policies` creates or updates one tenant retention policy setting.
 - `GET /api/reports/saved` lists active saved report definitions.
 - `GET /api/reports/saved/:savedReportId` returns one active saved report definition.
 - `POST /api/reports/saved` creates a saved report definition.
 - `PATCH /api/reports/saved/:savedReportId` updates a saved report definition.
 - `POST /api/reports/saved/:savedReportId/archive` archives a saved report definition without deleting history.
+- `GET /api/reports/saved/:savedReportId/snapshots` lists snapshots requested from one saved report.
+- `POST /api/reports/saved/:savedReportId/snapshots` queues a report snapshot job from one saved report.
+- `GET /api/reports/snapshots/:snapshotId` returns one tenant report snapshot job.
 
 Protected endpoints require a session token from `POST /api/auth/login`:
 

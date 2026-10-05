@@ -80,6 +80,30 @@ export const ORDRA_PERMISSIONS = [
     description: 'View and manage personal notification centre items.',
   },
   {
+    key: 'operations.jobs.read',
+    description: 'View tenant background job health and failed job details.',
+  },
+  {
+    key: 'operations.billing.read',
+    description: 'View tenant subscription and platform billing records.',
+  },
+  {
+    key: 'operations.usage.read',
+    description: 'View tenant usage, workload and storage summary metrics.',
+  },
+  {
+    key: 'operations.support_access.manage',
+    description: 'Create, view and revoke tenant-approved platform support access grants.',
+  },
+  {
+    key: 'operations.retention.manage',
+    description: 'View and manage tenant data retention policy settings.',
+  },
+  {
+    key: 'operations.data_export.manage',
+    description: 'Request tenant data exports for compliance and portability.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },

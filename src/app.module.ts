@@ -16,6 +16,7 @@ import { IdempotencyModule } from './idempotency/idempotency.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { OperationsModule } from './operations/operations.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
@@ -58,6 +59,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     EmailDispatchModule,
     ExportsModule,
     NotificationsModule,
+    OperationsModule,
     ReportsModule,
     AuditModule,
     IdempotencyModule,

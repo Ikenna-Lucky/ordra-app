@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, SavedReportStatus } from '@prisma/client';
+import { BackgroundJobType, Prisma, ReportSnapshotStatus, SavedReportStatus } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateSavedReportDto } from './dto/create-saved-report.dto';
+import { RequestReportSnapshotDto } from './dto/request-report-snapshot.dto';
 import { UpdateSavedReportDto } from './dto/update-saved-report.dto';
 
 @Injectable()
@@ -130,6 +131,85 @@ export class ReportsService {
     });
   }
 
+  listReportSnapshots(context: TenantContext, savedReportId: string) {
+    return this.prisma.reportSnapshot.findMany({
+      where: {
+        tenantId: context.tenantId,
+        savedReportId,
+        savedReport: {
+          tenantId: context.tenantId,
+        },
+      },
+      include: this.reportSnapshotInclude(),
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getReportSnapshot(context: TenantContext, snapshotId: string) {
+    const snapshot = await this.prisma.reportSnapshot.findFirst({
+      where: {
+        id: snapshotId,
+        tenantId: context.tenantId,
+      },
+      include: this.reportSnapshotInclude(),
+    });
+
+    if (!snapshot) {
+      throw new NotFoundException('Report snapshot not found for this tenant.');
+    }
+
+    return snapshot;
+  }
+
+  async requestReportSnapshot(
+    context: TenantContext,
+    savedReportId: string,
+    dto: RequestReportSnapshotDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const savedReport = await this.findActiveSavedReport(context, savedReportId, tx);
+      const filtersJson =
+        dto.filters === undefined
+          ? (savedReport.filtersJson as Prisma.InputJsonValue)
+          : this.sanitizeFilters(dto.filters);
+
+      // Snapshot requests freeze report inputs now; a worker later renders data/files from this record.
+      const backgroundJob = await tx.backgroundJob.create({
+        data: {
+          tenantId: context.tenantId,
+          jobType: BackgroundJobType.REPORT,
+          createdByUserId: context.userId,
+          payloadJson: {
+            savedReportId: savedReport.id,
+            reportKey: savedReport.reportKey,
+            filters: filtersJson,
+          },
+        },
+      });
+
+      const snapshot = await tx.reportSnapshot.create({
+        data: {
+          tenantId: context.tenantId,
+          savedReportId: savedReport.id,
+          reportKey: savedReport.reportKey,
+          filtersJson,
+          status: ReportSnapshotStatus.QUEUED,
+          jobId: backgroundJob.id,
+          requestedByUserId: context.userId,
+        },
+        include: this.reportSnapshotInclude(),
+      });
+
+      await this.recordSavedReportAudit(tx, context, snapshot.id, 'REPORT_SNAPSHOT_REQUESTED', {
+        savedReportId: savedReport.id,
+        reportKey: savedReport.reportKey,
+        backgroundJobId: backgroundJob.id,
+      });
+
+      return snapshot;
+    });
+  }
+
   private async findActiveSavedReport(
     context: TenantContext,
     savedReportId: string,
@@ -190,6 +270,15 @@ export class ReportsService {
   private savedReportInclude() {
     return {
       createdByUser: { select: { id: true, email: true, displayName: true } },
+    };
+  }
+
+  private reportSnapshotInclude() {
+    return {
+      savedReport: true,
+      job: true,
+      file: true,
+      requestedByUser: { select: { id: true, email: true, displayName: true } },
     };
   }
 
