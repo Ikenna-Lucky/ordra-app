@@ -15,6 +15,7 @@ This is the first backend foundation. It includes:
 - Background jobs console for tenant-admin operational troubleshooting.
 - Platform billing foundation for subscription and platform invoice visibility.
 - Support access grant foundation for time-bound, tenant-approved support sessions.
+- Retention policy foundation for tenant-owned retention settings without cleanup execution.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
@@ -221,6 +222,8 @@ npm run start:dev
 - `GET /api/operations/support-access/grants` lists tenant-approved support access grants.
 - `POST /api/operations/support-access/grants` records a time-bound tenant support access approval.
 - `POST /api/operations/support-access/grants/:grantId/revoke` revokes an active support access approval.
+- `GET /api/operations/retention-policies` lists tenant retention policy settings.
+- `POST /api/operations/retention-policies` creates or updates one tenant retention policy setting.
 - `GET /api/reports/saved` lists active saved report definitions.
 - `GET /api/reports/saved/:savedReportId` returns one active saved report definition.
 - `POST /api/reports/saved` creates a saved report definition.

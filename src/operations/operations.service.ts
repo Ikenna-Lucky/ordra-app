@@ -12,12 +12,14 @@ import {
   SalesOrderStatus,
   SupportAccessGrantStatus,
   SupplierBillStatus,
+  TenantRetentionSubject,
 } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
 import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
+import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 
 @Injectable()
 export class OperationsService {
@@ -354,6 +356,66 @@ export class OperationsService {
     });
   }
 
+  listRetentionPolicies(context: TenantContext) {
+    return this.prisma.tenantRetentionPolicy.findMany({
+      where: { tenantId: context.tenantId },
+      include: this.retentionPolicyInclude(),
+      orderBy: { subject: 'asc' },
+    });
+  }
+
+  async upsertRetentionPolicy(context: TenantContext, dto: UpsertRetentionPolicyDto) {
+    this.validateRetentionWindow(dto.subject, dto.retainForDays);
+    const notes = dto.notes?.trim() || undefined;
+
+    return this.prisma.$transaction(async (tx) => {
+      // Policies are configuration only in this phase; cleanup workers must re-check legalHold later.
+      const policy = await tx.tenantRetentionPolicy.upsert({
+        where: {
+          tenantId_subject: {
+            tenantId: context.tenantId,
+            subject: dto.subject,
+          },
+        },
+        create: {
+          tenantId: context.tenantId,
+          subject: dto.subject,
+          retainForDays: dto.retainForDays,
+          isEnabled: dto.isEnabled ?? true,
+          legalHold: dto.legalHold ?? false,
+          notes,
+          updatedByUserId: context.userId,
+        },
+        update: {
+          retainForDays: dto.retainForDays,
+          isEnabled: dto.isEnabled ?? true,
+          legalHold: dto.legalHold ?? false,
+          notes,
+          updatedByUserId: context.userId,
+        },
+        include: this.retentionPolicyInclude(),
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'RETENTION_POLICY_UPSERTED',
+          entityType: 'TenantRetentionPolicy',
+          entityId: policy.id,
+          metadata: {
+            subject: policy.subject,
+            retainForDays: policy.retainForDays,
+            isEnabled: policy.isEnabled,
+            legalHold: policy.legalHold,
+          },
+        },
+      });
+
+      return policy;
+    });
+  }
+
   private backgroundJobInclude() {
     return {
       createdByUser: { select: { id: true, email: true, displayName: true } },
@@ -370,6 +432,23 @@ export class OperationsService {
       approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
       revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
     };
+  }
+
+  private retentionPolicyInclude(): Prisma.TenantRetentionPolicyInclude {
+    return {
+      updatedByUser: { select: { id: true, email: true, displayName: true } },
+    };
+  }
+
+  private validateRetentionWindow(subject: TenantRetentionSubject, retainForDays: number) {
+    if (
+      subject === TenantRetentionSubject.AUDIT_EVENTS ||
+      subject === TenantRetentionSubject.SUPPORT_ACCESS_GRANTS
+    ) {
+      if (retainForDays < 365) {
+        throw new BadRequestException('Audit and support access records must be retained for at least 365 days.');
+      }
+    }
   }
 
   private sanitizeJson(value: Record<string, unknown>): Prisma.InputJsonObject {

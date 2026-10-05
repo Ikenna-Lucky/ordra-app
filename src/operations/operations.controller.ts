@@ -6,6 +6,7 @@ import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
 import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
+import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 import { OperationsService } from './operations.service';
 
 @UseGuards(AccessGuard)
@@ -66,5 +67,17 @@ export class OperationsController {
     @Body() dto: RevokeSupportAccessGrantDto,
   ) {
     return this.operations.revokeSupportAccessGrant(tenantContextFromRequest(request), grantId, dto);
+  }
+
+  @Get('retention-policies')
+  @RequirePermission('operations.retention.manage')
+  listRetentionPolicies(@Req() request: Request) {
+    return this.operations.listRetentionPolicies(tenantContextFromRequest(request));
+  }
+
+  @Post('retention-policies')
+  @RequirePermission('operations.retention.manage')
+  upsertRetentionPolicy(@Req() request: Request, @Body() dto: UpsertRetentionPolicyDto) {
+    return this.operations.upsertRetentionPolicy(tenantContextFromRequest(request), dto);
   }
 }

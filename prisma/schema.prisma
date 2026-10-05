@@ -240,6 +240,16 @@ enum SupportAccessGrantStatus {
   EXPIRED
 }
 
+enum TenantRetentionSubject {
+  AUDIT_EVENTS
+  STORED_FILES
+  EXPORT_JOBS
+  DOCUMENT_RENDERS
+  BACKGROUND_JOBS
+  NOTIFICATIONS
+  SUPPORT_ACCESS_GRANTS
+}
+
 enum TaxType {
   VAT
   WITHHOLDING
@@ -487,6 +497,7 @@ model Tenant {
   subscriptions               TenantSubscription[]
   platformInvoices            PlatformSubscriptionInvoice[]
   supportAccessGrants         SupportAccessGrant[]
+  retentionPolicies           TenantRetentionPolicy[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
   stockBalances               StockBalance[]
@@ -604,6 +615,7 @@ model User {
   requestedReportSnapshots    ReportSnapshot[]              @relation("RequestedReportSnapshots")
   approvedSupportAccessGrants SupportAccessGrant[]          @relation("ApprovedSupportAccessGrants")
   revokedSupportAccessGrants  SupportAccessGrant[]          @relation("RevokedSupportAccessGrants")
+  updatedRetentionPolicies    TenantRetentionPolicy[]        @relation("UpdatedRetentionPolicies")
 }
 
 model Membership {
@@ -1346,6 +1358,24 @@ model SupportAccessGrant {
 
   @@index([tenantId, status, expiresAt])
   @@index([tenantId, supportOperatorEmail, status])
+}
+
+model TenantRetentionPolicy {
+  id              String                 @id @default(uuid())
+  tenantId        String
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subject         TenantRetentionSubject
+  retainForDays   Int
+  isEnabled       Boolean                @default(true)
+  legalHold       Boolean                @default(false)
+  notes           String?
+  updatedByUserId String?
+  updatedByUser   User?                  @relation("UpdatedRetentionPolicies", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@unique([tenantId, subject])
+  @@index([tenantId, isEnabled, subject])
 }
 
 model PriceList {

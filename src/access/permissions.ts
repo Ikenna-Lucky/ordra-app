@@ -96,6 +96,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Create, view and revoke tenant-approved platform support access grants.',
   },
   {
+    key: 'operations.retention.manage',
+    description: 'View and manage tenant data retention policy settings.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },

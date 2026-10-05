@@ -8,6 +8,7 @@ import {
   ProductType,
   PurchaseOrderStatus,
   SalesOrderStatus,
+  TenantRetentionSubject,
   SupplierBillStatus,
 } from '@prisma/client';
 import { OperationsService } from './operations.service';
@@ -276,9 +277,104 @@ describe('OperationsService', () => {
       },
     });
   });
+
+  it('upserts a tenant retention policy with audit history', async () => {
+    const savedPolicy = {
+      id: 'retention_1',
+      tenantId: 'tenant_1',
+      subject: TenantRetentionSubject.STORED_FILES,
+      retainForDays: 180,
+      isEnabled: true,
+      legalHold: false,
+    };
+    const tx = {
+      tenantRetentionPolicy: {
+        upsert: jest.fn().mockResolvedValue(savedPolicy),
+      },
+      auditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new OperationsService(prisma as never);
+
+    await expect(
+      service.upsertRetentionPolicy(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        {
+          subject: TenantRetentionSubject.STORED_FILES,
+          retainForDays: 180,
+          isEnabled: true,
+          legalHold: false,
+          notes: ' Keep files for statutory review ',
+        },
+      ),
+    ).resolves.toBe(savedPolicy);
+
+    expect(tx.tenantRetentionPolicy.upsert).toHaveBeenCalledWith({
+      where: {
+        tenantId_subject: {
+          tenantId: 'tenant_1',
+          subject: TenantRetentionSubject.STORED_FILES,
+        },
+      },
+      create: {
+        tenantId: 'tenant_1',
+        subject: TenantRetentionSubject.STORED_FILES,
+        retainForDays: 180,
+        isEnabled: true,
+        legalHold: false,
+        notes: 'Keep files for statutory review',
+        updatedByUserId: 'user_1',
+      },
+      update: {
+        retainForDays: 180,
+        isEnabled: true,
+        legalHold: false,
+        notes: 'Keep files for statutory review',
+        updatedByUserId: 'user_1',
+      },
+      include: retentionPolicyInclude,
+    });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        userId: 'user_1',
+        action: 'RETENTION_POLICY_UPSERTED',
+        entityType: 'TenantRetentionPolicy',
+        entityId: 'retention_1',
+        metadata: {
+          subject: TenantRetentionSubject.STORED_FILES,
+          retainForDays: 180,
+          isEnabled: true,
+          legalHold: false,
+        },
+      },
+    });
+  });
+
+  it('rejects short retention windows for audit-sensitive records', async () => {
+    const service = new OperationsService({} as never);
+
+    await expect(
+      service.upsertRetentionPolicy(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        {
+          subject: TenantRetentionSubject.AUDIT_EVENTS,
+          retainForDays: 90,
+        },
+      ),
+    ).rejects.toThrow('Audit and support access records must be retained for at least 365 days.');
+  });
 });
 
 const supportAccessGrantInclude = {
   approvedByTenantUser: { select: { id: true, email: true, displayName: true } },
   revokedByTenantUser: { select: { id: true, email: true, displayName: true } },
+};
+
+const retentionPolicyInclude = {
+  updatedByUser: { select: { id: true, email: true, displayName: true } },
 };
