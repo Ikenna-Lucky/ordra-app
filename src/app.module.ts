@@ -7,6 +7,7 @@ import { AuditModule } from './audit/audit.module';
 import { appConfigValidation } from './config/app-config.validation';
 import { DatabaseModule } from './database/database.module';
 import { DocumentRendersModule } from './document-renders/document-renders.module';
+import { EmailDispatchModule } from './email-dispatch/email-dispatch.module';
 import { ExportsModule } from './exports/exports.module';
 import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
@@ -54,6 +55,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     PurchasingModule,
     FinanceModule,
     DocumentRendersModule,
+    EmailDispatchModule,
     ExportsModule,
     NotificationsModule,
     ReportsModule,

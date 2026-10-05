@@ -72,6 +72,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'Request and inspect generated operational documents.',
   },
   {
+    key: 'email.dispatch.manage',
+    description: 'Request and inspect tenant email dispatch jobs.',
+  },
+  {
     key: 'notifications.read',
     description: 'View and manage personal notification centre items.',
   },

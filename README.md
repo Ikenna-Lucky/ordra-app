@@ -42,6 +42,7 @@ This is the first backend foundation. It includes:
 - Bank statement reconciliation foundation for matching statement lines to customer and supplier payments.
 - Document render foundation with queued background job tracking for operational PDFs and files.
 - Document template foundation for tenant-owned printable document layouts and defaults.
+- Email dispatch foundation with queued background job tracking for provider delivery.
 - Export job foundation with queued background job tracking for report and record exports.
 - Notification centre foundation for approval prompts, job updates and operational alerts.
 - Notification preference foundation for per-user in-app and email channel choices.
@@ -193,6 +194,9 @@ npm run start:dev
 - `POST /api/document-renders/templates/:templateId/archive` archives a tenant document template.
 - `GET /api/document-renders/:renderId` returns one tenant document render job.
 - `POST /api/document-renders` queues a tenant document render for later worker processing.
+- `GET /api/email-dispatches` lists tenant email dispatch jobs.
+- `GET /api/email-dispatches/:emailDispatchId` returns one tenant email dispatch job.
+- `POST /api/email-dispatches` queues a tenant email dispatch job for later worker processing.
 - `GET /api/exports` lists tenant export jobs with their background job and file metadata.
 - `GET /api/exports/:exportJobId` returns one tenant export job.
 - `POST /api/exports` queues a tenant export job for later worker processing.
