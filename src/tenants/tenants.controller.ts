@@ -24,6 +24,13 @@ export class TenantsController {
     return this.tenants.getStructure(tenantContextFromRequest(request));
   }
 
+  @Get('current/health-summary')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  getHealthSummary(@Req() request: Request) {
+    return this.tenants.getHealthSummary(tenantContextFromRequest(request));
+  }
+
   @Post('current/branches')
   @UseGuards(AccessGuard)
   @RequirePermission('tenant.structure.manage')

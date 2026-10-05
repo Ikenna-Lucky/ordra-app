@@ -10,6 +10,7 @@ This is the first backend foundation. It includes:
 - PostgreSQL Prisma schema.
 - Tenant, branch and warehouse foundation.
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
+- Tenant health summary for tenant-admin operational visibility.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
@@ -77,6 +78,7 @@ npm run start:dev
 - `GET /api/auth/me` returns the current bearer-session context.
 - `POST /api/auth/logout` revokes the current session.
 - `GET /api/tenants/current/structure` returns current tenant branches and warehouses.
+- `GET /api/tenants/current/health-summary` returns tenant operational health counters.
 - `POST /api/tenants/current/branches` creates a branch.
 - `POST /api/tenants/current/warehouses` creates a warehouse.
 - `GET /api/access/permissions` lists permissions.
