@@ -1,9 +1,10 @@
-import { Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { ListNotificationsQueryDto } from './dto/list-notifications-query.dto';
+import { UpdateNotificationPreferenceDto } from './dto/update-notification-preference.dto';
 import { NotificationsService } from './notifications.service';
 
 @UseGuards(AccessGuard)
@@ -21,6 +22,18 @@ export class NotificationsController {
   @RequirePermission('notifications.read')
   getUnreadCount(@Req() request: Request) {
     return this.notifications.getUnreadCount(tenantContextFromRequest(request));
+  }
+
+  @Get('preferences')
+  @RequirePermission('notifications.read')
+  listMyPreferences(@Req() request: Request) {
+    return this.notifications.listMyPreferences(tenantContextFromRequest(request));
+  }
+
+  @Post('preferences')
+  @RequirePermission('notifications.read')
+  updateMyPreference(@Req() request: Request, @Body() dto: UpdateNotificationPreferenceDto) {
+    return this.notifications.updateMyPreference(tenantContextFromRequest(request), dto);
   }
 
   @Post('read-all')

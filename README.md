@@ -43,6 +43,7 @@ This is the first backend foundation. It includes:
 - Document render foundation with queued background job tracking for operational PDFs and files.
 - Export job foundation with queued background job tracking for report and record exports.
 - Notification centre foundation for approval prompts, job updates and operational alerts.
+- Notification preference foundation for per-user in-app and email channel choices.
 - Saved report definition foundation for reusable report views and future schedules.
 - Invoice posting to balanced receivables, revenue and tax journals.
 - Customer payment posting to balanced cash/bank and receivables journals.
@@ -192,6 +193,8 @@ npm run start:dev
 - `POST /api/exports` queues a tenant export job for later worker processing.
 - `GET /api/notifications` lists the current user's tenant notifications.
 - `GET /api/notifications/unread-count` returns the current user's unread notification count.
+- `GET /api/notifications/preferences` lists the current user's notification channel preferences.
+- `POST /api/notifications/preferences` creates or updates one current-user notification preference.
 - `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
 - `POST /api/notifications/read-all` marks all current-user notifications as read.
 - `GET /api/reports/saved` lists active saved report definitions.

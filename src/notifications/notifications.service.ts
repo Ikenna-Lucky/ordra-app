@@ -1,8 +1,14 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { MembershipStatus, NotificationType, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { ListNotificationsQueryDto } from './dto/list-notifications-query.dto';
+import { UpdateNotificationPreferenceDto } from './dto/update-notification-preference.dto';
 
 type CreateNotificationInput = {
   tenantId: string;
@@ -82,6 +88,66 @@ export class NotificationsService {
     };
   }
 
+  listMyPreferences(context: TenantContext) {
+    const userId = this.requireUserId(context);
+
+    return this.prisma.notificationPreference.findMany({
+      where: {
+        tenantId: context.tenantId,
+        userId,
+      },
+      orderBy: { notificationType: 'asc' },
+    });
+  }
+
+  async updateMyPreference(context: TenantContext, dto: UpdateNotificationPreferenceDto) {
+    if (dto.inAppEnabled === undefined && dto.emailEnabled === undefined) {
+      throw new BadRequestException('At least one notification preference channel is required.');
+    }
+
+    const userId = this.requireUserId(context);
+
+    return this.prisma.$transaction(async (tx) => {
+      const preference = await tx.notificationPreference.upsert({
+        where: {
+          tenantId_userId_notificationType: {
+            tenantId: context.tenantId,
+            userId,
+            notificationType: dto.notificationType,
+          },
+        },
+        update: {
+          ...(dto.inAppEnabled === undefined ? {} : { inAppEnabled: dto.inAppEnabled }),
+          ...(dto.emailEnabled === undefined ? {} : { emailEnabled: dto.emailEnabled }),
+        },
+        create: {
+          tenantId: context.tenantId,
+          userId,
+          notificationType: dto.notificationType,
+          inAppEnabled: dto.inAppEnabled ?? true,
+          emailEnabled: dto.emailEnabled ?? false,
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'NOTIFICATION_PREFERENCE_UPDATED',
+          entityType: 'NotificationPreference',
+          entityId: preference.id,
+          metadata: {
+            notificationType: preference.notificationType,
+            inAppEnabled: preference.inAppEnabled,
+            emailEnabled: preference.emailEnabled,
+          },
+        },
+      });
+
+      return preference;
+    });
+  }
+
   async createNotification(
     input: CreateNotificationInput,
     tx: Prisma.TransactionClient = this.prisma,
@@ -98,7 +164,7 @@ export class NotificationsService {
       throw new NotFoundException('Notification recipient is not active in this tenant.');
     }
 
-    // The creator supplies tenant and recipient explicitly so workflow modules can notify another user.
+    // Preference-aware dispatchers should check this table before creating in-app items or email jobs.
     return tx.notification.create({
       data: {
         tenantId: input.tenantId,
@@ -110,5 +176,13 @@ export class NotificationsService {
         entityId: input.entityId,
       },
     });
+  }
+
+  private requireUserId(context: TenantContext) {
+    if (!context.userId) {
+      throw new UnauthorizedException('Authenticated user context is required.');
+    }
+
+    return context.userId;
   }
 }

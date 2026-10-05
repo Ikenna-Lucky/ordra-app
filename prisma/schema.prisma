@@ -431,6 +431,7 @@ model Tenant {
   exportJobs                  ExportJob[]
   documentRenders             DocumentRender[]
   notifications               Notification[]
+  notificationPreferences     NotificationPreference[]
   savedReports                SavedReport[]
   priceLists                  PriceList[]
   priceListItems              PriceListItem[]
@@ -542,6 +543,7 @@ model User {
   createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
   createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
   notifications               Notification[]                @relation("UserNotifications")
+  notificationPreferences     NotificationPreference[]       @relation("UserNotificationPreferences")
   createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
 }
 
@@ -1098,6 +1100,22 @@ model Notification {
   @@index([tenantId, recipientUserId, readAt, createdAt])
   @@index([tenantId, notificationType, createdAt])
   @@index([tenantId, entityType, entityId])
+}
+
+model NotificationPreference {
+  id               String           @id @default(uuid())
+  tenantId         String
+  tenant           Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  userId           String
+  user             User             @relation("UserNotificationPreferences", fields: [userId], references: [id], onDelete: Restrict)
+  notificationType NotificationType
+  inAppEnabled     Boolean          @default(true)
+  emailEnabled     Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([tenantId, userId, notificationType])
+  @@index([tenantId, userId])
 }
 
 model SavedReport {
