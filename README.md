@@ -11,6 +11,7 @@ This is the first backend foundation. It includes:
 - Tenant, branch and warehouse foundation.
 - Tenant provisioning with first admin, branch, warehouse, admin role and permissions.
 - Tenant health summary for tenant-admin operational visibility.
+- Background jobs console for tenant-admin operational troubleshooting.
 - Opaque bearer sessions stored in PostgreSQL.
 - User membership, branch/warehouse scope and RBAC foundation.
 - Master data foundation for units, product categories, products, customers and suppliers.
@@ -209,6 +210,8 @@ npm run start:dev
 - `POST /api/notifications/preferences` creates or updates one current-user notification preference.
 - `POST /api/notifications/:notificationId/read` marks one current-user notification as read.
 - `POST /api/notifications/read-all` marks all current-user notifications as read.
+- `GET /api/operations/jobs` lists tenant background jobs with optional status and type filters.
+- `GET /api/operations/jobs/:jobId` returns one tenant background job detail.
 - `GET /api/reports/saved` lists active saved report definitions.
 - `GET /api/reports/saved/:savedReportId` returns one active saved report definition.
 - `POST /api/reports/saved` creates a saved report definition.

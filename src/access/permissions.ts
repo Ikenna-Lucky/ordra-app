@@ -80,6 +80,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'View and manage personal notification centre items.',
   },
   {
+    key: 'operations.jobs.read',
+    description: 'View tenant background job health and failed job details.',
+  },
+  {
     key: 'reports.read',
     description: 'View saved report definitions and report library entries.',
   },

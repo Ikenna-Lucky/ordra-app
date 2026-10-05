@@ -1,0 +1,25 @@
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Request } from 'express';
+import { AccessGuard } from '../access/access.guard';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { tenantContextFromRequest } from '../tenancy/request-context';
+import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
+import { OperationsService } from './operations.service';
+
+@UseGuards(AccessGuard)
+@Controller('operations')
+export class OperationsController {
+  constructor(private readonly operations: OperationsService) {}
+
+  @Get('jobs')
+  @RequirePermission('operations.jobs.read')
+  listBackgroundJobs(@Req() request: Request, @Query() query: BackgroundJobQueryDto) {
+    return this.operations.listBackgroundJobs(tenantContextFromRequest(request), query);
+  }
+
+  @Get('jobs/:jobId')
+  @RequirePermission('operations.jobs.read')
+  getBackgroundJob(@Req() request: Request, @Param('jobId') jobId: string) {
+    return this.operations.getBackgroundJob(tenantContextFromRequest(request), jobId);
+  }
+}
