@@ -115,6 +115,10 @@ export const ORDRA_PERMISSIONS = [
     key: 'exports.manage',
     description: 'Request and inspect tenant report and record exports.',
   },
+  {
+    key: 'files.read',
+    description: 'Request short-lived download access for tenant-owned stored files.',
+  },
 ] as const;
 
 export type OrdraPermissionKey = (typeof ORDRA_PERMISSIONS)[number]['key'];

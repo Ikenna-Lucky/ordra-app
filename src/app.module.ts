@@ -9,6 +9,7 @@ import { DatabaseModule } from './database/database.module';
 import { DocumentRendersModule } from './document-renders/document-renders.module';
 import { EmailDispatchModule } from './email-dispatch/email-dispatch.module';
 import { ExportsModule } from './exports/exports.module';
+import { FilesModule } from './files/files.module';
 import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
@@ -17,11 +18,14 @@ import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OperationsModule } from './operations/operations.module';
+import { PlatformAuthModule } from './platform-auth/platform-auth.module';
+import { PlatformOperationsModule } from './platform-operations/platform-operations.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
+import { WorkersModule } from './workers/workers.module';
 
 @Module({
   imports: [
@@ -58,11 +62,15 @@ import { TenancyModule } from './tenancy/tenancy.module';
     DocumentRendersModule,
     EmailDispatchModule,
     ExportsModule,
+    FilesModule,
     NotificationsModule,
     OperationsModule,
+    PlatformAuthModule,
+    PlatformOperationsModule,
     ReportsModule,
     AuditModule,
     IdempotencyModule,
+    WorkersModule,
   ],
 })
 export class AppModule {}
