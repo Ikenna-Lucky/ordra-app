@@ -11,7 +11,7 @@ import { ExportWorkerService } from './export-worker.service';
 describe('ExportWorkerService', () => {
   it('registers the export handler on module init', () => {
     const workers = { registerHandler: jest.fn() };
-    const service = new ExportWorkerService({} as never, workers as never);
+    const service = new ExportWorkerService({} as never, workers as never, {} as never);
 
     service.onModuleInit();
 
@@ -56,6 +56,9 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
+      {
+        putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }),
+      } as never,
     );
 
     const result = await service.processExportJob(job);
@@ -133,6 +136,8 @@ describe('ExportWorkerService', () => {
     expect(result.storageKey).toBe('tenants/tenant_1/exports/export_1.json');
     expect(typeof result.sizeBytes).toBe('number');
     expect(typeof result.checksum).toBe('string');
+    expect(result.storageProvider).toBe('placeholder');
+    expect(result.persisted).toBe(false);
     expect(typeof result.expiresAt).toBe('string');
   });
 
@@ -165,6 +170,7 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
+      { putObject: jest.fn() } as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).resolves.toEqual({
@@ -196,6 +202,7 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
+      { putObject: jest.fn() } as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).rejects.toThrow(

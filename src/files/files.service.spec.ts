@@ -13,7 +13,7 @@ describe('FilesService', () => {
       },
     };
     const storage = {
-      createDownloadUrl: jest.fn().mockReturnValue({
+      createDownloadUrl: jest.fn().mockResolvedValue({
         provider: 'placeholder',
         downloadUrl: 'ordra://stored-files/tenants%2Ftenant_1%2Fexports%2Fexport_1.json?token=abc',
       }),

@@ -37,7 +37,7 @@ export class FilesService {
     this.assertFileIsDownloadable(file);
 
     const expiresAt = this.addMinutes(new Date(), this.downloadUrlTtlMinutes);
-    const download = this.storage.createDownloadUrl({
+    const download = await this.storage.createDownloadUrl({
       storageKey: file.storageKey,
       fileName: file.fileName,
       mimeType: file.mimeType,

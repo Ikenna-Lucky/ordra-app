@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../database/prisma.service';
+import { StorageService } from '../storage/storage.service';
 import { WorkersService } from '../workers/workers.service';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class ExportWorkerService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workers: WorkersService,
+    private readonly storage: StorageService,
   ) {}
 
   onModuleInit() {
@@ -40,7 +42,7 @@ export class ExportWorkerService implements OnModuleInit {
 
     const tenantId = job.tenantId;
 
-    return this.prisma.$transaction(async (tx) => {
+    const claim = await this.prisma.$transaction(async (tx) => {
       const exportJob: Prisma.ExportJobGetPayload<{ include: { file: true } }> | null =
         await tx.exportJob.findFirst({
           where: {
@@ -58,10 +60,13 @@ export class ExportWorkerService implements OnModuleInit {
 
       if (exportJob.status === ExportJobStatus.COMPLETED && exportJob.file) {
         return {
-          exportJobId: exportJob.id,
-          fileId: exportJob.file.id,
-          storageKey: exportJob.file.storageKey,
-          reusedExistingFile: true,
+          completed: true as const,
+          result: {
+            exportJobId: exportJob.id,
+            fileId: exportJob.file.id,
+            storageKey: exportJob.file.storageKey,
+            reusedExistingFile: true,
+          },
         };
       }
 
@@ -72,20 +77,39 @@ export class ExportWorkerService implements OnModuleInit {
         throw new Error(`Export job ${exportJob.id} cannot be processed from ${exportJob.status}.`);
       }
 
-      const now = new Date();
-      const expiresAt = this.addDays(now, this.exportExpiryDays);
-      const artifact = this.buildExportArtifact(job, exportJob, now, expiresAt);
-      const body = JSON.stringify(artifact, null, 2);
-      const checksum = createHash('sha256').update(body).digest('hex');
-      const storageKey = `tenants/${tenantId}/exports/${exportJob.id}.json`;
-      const fileName = this.exportFileName(exportJob);
-      const sizeBytes = Buffer.byteLength(body, 'utf8');
-
       await tx.exportJob.update({
         where: { id: exportJob.id },
         data: { status: ExportJobStatus.RUNNING },
       });
 
+      return {
+        completed: false as const,
+        exportJob,
+      };
+    });
+
+    if (claim.completed) {
+      return claim.result;
+    }
+
+    const exportJob = claim.exportJob;
+    const now = new Date();
+    const expiresAt = this.addDays(now, this.exportExpiryDays);
+    const artifact = this.buildExportArtifact(job, exportJob, now, expiresAt);
+    const body = JSON.stringify(artifact, null, 2);
+    const checksum = createHash('sha256').update(body).digest('hex');
+    const storageKey = `tenants/${tenantId}/exports/${exportJob.id}.json`;
+    const fileName = this.exportFileName(exportJob);
+    const sizeBytes = Buffer.byteLength(body, 'utf8');
+
+    const storageResult = await this.storage.putObject({
+      storageKey,
+      body,
+      mimeType: 'application/json',
+      checksum,
+    });
+
+    return this.prisma.$transaction(async (tx) => {
       const storedFile = await tx.storedFile.upsert({
         where: { storageKey },
         create: {
@@ -130,6 +154,7 @@ export class ExportWorkerService implements OnModuleInit {
             storageKey,
             sizeBytes,
             checksum,
+            storageProvider: storageResult.provider,
             expiresAt: expiresAt.toISOString(),
           },
         },
@@ -141,6 +166,8 @@ export class ExportWorkerService implements OnModuleInit {
         storageKey,
         sizeBytes,
         checksum,
+        storageProvider: storageResult.provider,
+        persisted: storageResult.persisted,
         expiresAt: expiresAt.toISOString(),
       };
     });

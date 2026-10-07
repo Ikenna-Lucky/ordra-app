@@ -12,7 +12,21 @@ export type CreateDownloadUrlResult = {
   provider: StorageProvider;
 };
 
+export type PutObjectInput = {
+  storageKey: string;
+  body: string | Buffer;
+  mimeType: string;
+  checksum?: string;
+};
+
+export type PutObjectResult = {
+  storageKey: string;
+  provider: StorageProvider;
+  persisted: boolean;
+};
+
 export interface StorageAdapter {
   readonly provider: StorageProvider;
   createDownloadUrl(input: CreateDownloadUrlInput): Promise<CreateDownloadUrlResult>;
+  putObject(input: PutObjectInput): Promise<PutObjectResult>;
 }
