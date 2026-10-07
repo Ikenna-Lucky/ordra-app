@@ -22,6 +22,7 @@ import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { TenancyModule } from './tenancy/tenancy.module';
+import { WorkersModule } from './workers/workers.module';
 
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     ReportsModule,
     AuditModule,
     IdempotencyModule,
+    WorkersModule,
   ],
 })
 export class AppModule {}
