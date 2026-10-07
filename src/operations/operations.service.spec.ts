@@ -8,6 +8,8 @@ import {
   JournalStatus,
   MembershipStatus,
   PartnerType,
+  PlatformInvoiceStatus,
+  PlatformPaymentProvider,
   ProductType,
   PurchaseOrderStatus,
   SalesOrderStatus,
@@ -33,7 +35,10 @@ describe('OperationsService', () => {
       partner: { count: record('partner', 'count', 6) },
       stockBalance: {
         count: record('stockBalance', 'count', 7),
-        groupBy: record('stockBalance', 'groupBy', [{ productId: 'prod_1' }, { productId: 'prod_2' }]),
+        groupBy: record('stockBalance', 'groupBy', [
+          { productId: 'prod_1' },
+          { productId: 'prod_2' },
+        ]),
       },
       salesOrder: { count: record('salesOrder', 'count', 8) },
       purchaseOrder: { count: record('purchaseOrder', 'count', 9) },
@@ -56,7 +61,7 @@ describe('OperationsService', () => {
         aggregate: record('storedFile', 'aggregate', { _sum: { sizeBytes: 2048 } }),
       },
     };
-    const service = new OperationsService(prisma as never);
+    const service = new OperationsService(prisma as never, {} as never);
 
     const summary = await service.getUsageSummary({ tenantId: 'tenant_1', userId: 'user_1' });
 
@@ -98,7 +103,9 @@ describe('OperationsService', () => {
         }),
         expect.objectContaining({
           model: 'product',
-          args: { where: { tenantId: 'tenant_1', isActive: true, productType: ProductType.STOCKED } },
+          args: {
+            where: { tenantId: 'tenant_1', isActive: true, productType: ProductType.STOCKED },
+          },
         }),
         expect.objectContaining({
           model: 'partner',
@@ -182,7 +189,7 @@ describe('OperationsService', () => {
     const prisma = {
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const service = new OperationsService(prisma as never);
+    const service = new OperationsService(prisma as never, {} as never);
 
     await expect(
       service.createSupportAccessGrant(
@@ -246,7 +253,7 @@ describe('OperationsService', () => {
     const prisma = {
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const service = new OperationsService(prisma as never);
+    const service = new OperationsService(prisma as never, {} as never);
 
     await expect(
       service.requestTenantExport(
@@ -325,13 +332,11 @@ describe('OperationsService', () => {
     const prisma = {
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const service = new OperationsService(prisma as never);
+    const service = new OperationsService(prisma as never, {} as never);
 
-    await service.revokeSupportAccessGrant(
-      { tenantId: 'tenant_1', userId: 'user_1' },
-      'grant_1',
-      { reason: ' Issue resolved ' },
-    );
+    await service.revokeSupportAccessGrant({ tenantId: 'tenant_1', userId: 'user_1' }, 'grant_1', {
+      reason: ' Issue resolved ',
+    });
 
     expect(tx.supportAccessGrant.findFirst).toHaveBeenCalledWith({
       where: { id: 'grant_1', tenantId: 'tenant_1' },
@@ -381,7 +386,7 @@ describe('OperationsService', () => {
     const prisma = {
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const service = new OperationsService(prisma as never);
+    const service = new OperationsService(prisma as never, {} as never);
 
     await expect(
       service.upsertRetentionPolicy(
@@ -438,8 +443,147 @@ describe('OperationsService', () => {
     });
   });
 
+  it('initializes a tenant platform invoice payment link with Paystack', async () => {
+    const checkout = {
+      authorizationUrl: 'https://checkout.paystack.com/access_code',
+      accessCode: 'access_code',
+      reference: 'ORDRA-INV-001',
+    };
+    const tx = {
+      platformSubscriptionInvoice: {
+        update: jest.fn().mockResolvedValue({
+          id: 'platform_invoice_1',
+        }),
+      },
+      auditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      platformSubscriptionInvoice: {
+        findFirst: jest.fn().mockResolvedValue(platformInvoiceFixture()),
+      },
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const paystackCheckout = {
+      initializeCheckout: jest.fn().mockResolvedValue(checkout),
+    };
+    const service = new OperationsService(prisma as never, paystackCheckout as never);
+
+    await expect(
+      service.initializePlatformInvoicePayment(
+        {
+          tenantId: 'tenant_1',
+          userId: 'user_1',
+          membershipId: 'membership_1',
+        },
+        'platform_invoice_1',
+      ),
+    ).resolves.toBe(checkout);
+
+    expect(prisma.platformSubscriptionInvoice.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'platform_invoice_1',
+        tenantId: 'tenant_1',
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            memberships: {
+              where: {
+                id: 'membership_1',
+              },
+              include: {
+                user: { select: { email: true, displayName: true } },
+              },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+    expect(paystackCheckout.initializeCheckout).toHaveBeenCalledWith({
+      email: 'billing@tenant.test',
+      amountMinor: 2500000,
+      currencyCode: 'NGN',
+      reference: 'ORDRA-INV-001',
+      metadata: {
+        tenantId: 'tenant_1',
+        tenantSlug: 'tenant-one',
+        tenantName: 'Tenant One',
+        invoiceId: 'platform_invoice_1',
+        invoiceReference: 'ORDRA-INV-001',
+        initiatedByUserId: 'user_1',
+      },
+    });
+    expect(tx.platformSubscriptionInvoice.update).toHaveBeenCalledWith({
+      where: { id: 'platform_invoice_1' },
+      data: {
+        paymentProvider: PlatformPaymentProvider.PAYSTACK,
+        providerReference: 'ORDRA-INV-001',
+        providerAccessCode: 'access_code',
+        paymentCheckoutUrl: 'https://checkout.paystack.com/access_code',
+        paymentInitiatedAt: expect.any(Date) as Date,
+      },
+    });
+    expect(tx.auditEvent.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        userId: 'user_1',
+        action: 'PLATFORM_SUBSCRIPTION_PAYMENT_LINK_CREATED',
+        entityType: 'PlatformSubscriptionInvoice',
+        entityId: 'platform_invoice_1',
+        metadata: {
+          provider: PlatformPaymentProvider.PAYSTACK,
+          reference: 'ORDRA-INV-001',
+          amountMinor: 2500000,
+          currencyCode: 'NGN',
+        },
+      },
+    });
+  });
+
+  it('reuses an existing Paystack payment link for the tenant invoice', async () => {
+    const prisma = {
+      platformSubscriptionInvoice: {
+        findFirst: jest.fn().mockResolvedValue(
+          platformInvoiceFixture({
+            paymentProvider: PlatformPaymentProvider.PAYSTACK,
+            providerReference: 'ORDRA-INV-001',
+            providerAccessCode: 'access_code',
+            paymentCheckoutUrl: 'https://checkout.paystack.com/access_code',
+          }),
+        ),
+      },
+    };
+    const paystackCheckout = {
+      initializeCheckout: jest.fn(),
+    };
+    const service = new OperationsService(prisma as never, paystackCheckout as never);
+
+    await expect(
+      service.initializePlatformInvoicePayment(
+        {
+          tenantId: 'tenant_1',
+          userId: 'user_1',
+          membershipId: 'membership_1',
+        },
+        'platform_invoice_1',
+      ),
+    ).resolves.toEqual({
+      authorizationUrl: 'https://checkout.paystack.com/access_code',
+      accessCode: 'access_code',
+      reference: 'ORDRA-INV-001',
+    });
+
+    expect(paystackCheckout.initializeCheckout).not.toHaveBeenCalled();
+  });
+
   it('rejects short retention windows for audit-sensitive records', async () => {
-    const service = new OperationsService({} as never);
+    const service = new OperationsService({} as never, {} as never);
 
     await expect(
       service.upsertRetentionPolicy(
@@ -452,6 +596,35 @@ describe('OperationsService', () => {
     ).rejects.toThrow('Audit and support access records must be retained for at least 365 days.');
   });
 });
+
+function platformInvoiceFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'platform_invoice_1',
+    tenantId: 'tenant_1',
+    reference: 'ORDRA-INV-001',
+    amountMinor: 2500000,
+    currencyCode: 'NGN',
+    status: PlatformInvoiceStatus.ISSUED,
+    paymentProvider: null,
+    providerReference: null,
+    providerAccessCode: null,
+    paymentCheckoutUrl: null,
+    tenant: {
+      id: 'tenant_1',
+      name: 'Tenant One',
+      slug: 'tenant-one',
+      memberships: [
+        {
+          user: {
+            email: 'billing@tenant.test',
+            displayName: 'Billing Lead',
+          },
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
 
 const supportAccessGrantInclude = {
   approvedByTenantUser: { select: { id: true, email: true, displayName: true } },

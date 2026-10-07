@@ -10,6 +10,7 @@ import { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { SubscriptionAccessService } from '../auth/subscription-access.service';
+import { ALLOW_SUBSCRIPTION_PAYMENT_ACTION_KEY } from '../common/decorators/allow-subscription-payment-action.decorator';
 import { REQUIRED_PERMISSION_KEY } from '../common/decorators/require-permission.decorator';
 import { OrdraPermissionKey } from './permissions';
 
@@ -40,7 +41,14 @@ export class AccessGuard implements CanActivate {
       throw new UnauthorizedException('A valid bearer session is required.');
     }
 
-    this.subscriptionAccess.assertHttpMethodAllowed(session, request.method);
+    const allowSubscriptionPaymentAction = this.reflector.getAllAndOverride<boolean>(
+      ALLOW_SUBSCRIPTION_PAYMENT_ACTION_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    this.subscriptionAccess.assertHttpMethodAllowed(session, request.method, {
+      allowSubscriptionPaymentAction,
+    });
 
     request.auth = {
       sessionId: session.id,

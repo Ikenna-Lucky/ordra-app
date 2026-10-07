@@ -28,10 +28,17 @@ export class SubscriptionAccessService {
     }
   }
 
-  assertHttpMethodAllowed(session: TenantSubscriptionAccessSession, method: string) {
+  assertHttpMethodAllowed(
+    session: TenantSubscriptionAccessSession,
+    method: string,
+    options: { allowSubscriptionPaymentAction?: boolean } = {},
+  ) {
     this.assertSessionIsUsable(session);
 
-    if (this.allowsWriteAccess(this.currentSubscription(session)!)) {
+    if (
+      this.allowsWriteAccess(this.currentSubscription(session)!) ||
+      options.allowSubscriptionPaymentAction
+    ) {
       return;
     }
 

@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { TenantSubscriptionStatus } from '@prisma/client';
+import { ALLOW_SUBSCRIPTION_PAYMENT_ACTION_KEY } from '../common/decorators/allow-subscription-payment-action.decorator';
 import { REQUIRED_PERMISSION_KEY } from '../common/decorators/require-permission.decorator';
 import { AccessGuard } from './access.guard';
 
@@ -40,7 +41,9 @@ describe('AccessGuard', () => {
       guard.canActivate(executionContext(request.headers, request.method, request)),
     ).resolves.toBe(true);
 
-    expect(subscriptionAccess.assertHttpMethodAllowed).toHaveBeenCalledWith(session, 'GET');
+    expect(subscriptionAccess.assertHttpMethodAllowed).toHaveBeenCalledWith(session, 'GET', {
+      allowSubscriptionPaymentAction: undefined,
+    });
     expect(request).toMatchObject({
       auth: {
         sessionId: 'session_1',
@@ -52,11 +55,22 @@ describe('AccessGuard', () => {
   });
 });
 
-function reflector(requiredPermission: string): Reflector {
+function reflector(
+  requiredPermission: string,
+  allowSubscriptionPaymentAction?: boolean,
+): Reflector {
   return {
-    getAllAndOverride: jest.fn((key) =>
-      key === REQUIRED_PERMISSION_KEY ? requiredPermission : undefined,
-    ),
+    getAllAndOverride: jest.fn((key) => {
+      if (key === REQUIRED_PERMISSION_KEY) {
+        return requiredPermission;
+      }
+
+      if (key === ALLOW_SUBSCRIPTION_PAYMENT_ACTION_KEY) {
+        return allowSubscriptionPaymentAction;
+      }
+
+      return undefined;
+    }),
   } as never;
 }
 

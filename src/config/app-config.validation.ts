@@ -15,6 +15,7 @@ const appConfigSchema = z
     STORAGE_PUBLIC_BASE_URL: z.string().url().optional(),
     PAYMENT_GATEWAY_PROVIDER: z.enum(['disabled', 'paystack']).default('disabled'),
     PAYSTACK_SECRET_KEY: z.string().min(1).optional(),
+    PAYSTACK_CALLBACK_URL: z.string().url().optional(),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),

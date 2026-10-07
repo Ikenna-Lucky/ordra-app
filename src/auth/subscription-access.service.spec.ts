@@ -33,6 +33,14 @@ describe('SubscriptionAccessService', () => {
     ).toThrow(ForbiddenException);
   });
 
+  it('allows payment actions for read-only subscriptions', () => {
+    expect(() =>
+      service.assertHttpMethodAllowed(session(TenantSubscriptionStatus.READ_ONLY), 'POST', {
+        allowSubscriptionPaymentAction: true,
+      }),
+    ).not.toThrow();
+  });
+
   it('blocks writes for past-due subscriptions outside grace', () => {
     expect(() =>
       service.assertHttpMethodAllowed(

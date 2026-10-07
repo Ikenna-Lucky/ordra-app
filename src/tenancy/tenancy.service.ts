@@ -5,6 +5,7 @@ export type TenantContext = {
   branchId?: string;
   warehouseId?: string;
   userId?: string;
+  membershipId?: string;
 };
 
 @Injectable()
@@ -19,6 +20,7 @@ export class TenancyService {
       branchId: context.branchId,
       warehouseId: context.warehouseId,
       userId: context.userId,
+      membershipId: context.membershipId,
     };
   }
 }
