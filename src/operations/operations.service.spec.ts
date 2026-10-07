@@ -170,6 +170,50 @@ describe('OperationsService', () => {
     );
   });
 
+  it('lists background jobs with a stable paginated response', async () => {
+    const jobs = [{ id: 'job_1' }, { id: 'job_2' }];
+    const prisma = {
+      $transaction: jest.fn((operations: Array<Promise<unknown>>) => Promise.all(operations)),
+      backgroundJob: {
+        findMany: jest.fn().mockResolvedValue(jobs),
+        count: jest.fn().mockResolvedValue(12),
+      },
+    };
+    const service = new OperationsService(prisma as never, {} as never);
+
+    await expect(
+      service.listBackgroundJobs(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        {
+          status: BackgroundJobStatus.FAILED,
+          jobType: BackgroundJobType.EXPORT,
+          page: 2,
+          pageSize: 5,
+        },
+      ),
+    ).resolves.toEqual({
+      items: jobs,
+      page: 2,
+      pageSize: 5,
+      total: 12,
+      totalPages: 3,
+    });
+
+    const where = {
+      tenantId: 'tenant_1',
+      status: BackgroundJobStatus.FAILED,
+      jobType: BackgroundJobType.EXPORT,
+    };
+    expect(prisma.backgroundJob.findMany).toHaveBeenCalledWith({
+      where,
+      include: expect.any(Object) as object,
+      orderBy: { createdAt: 'desc' },
+      skip: 5,
+      take: 5,
+    });
+    expect(prisma.backgroundJob.count).toHaveBeenCalledWith({ where });
+  });
+
   it('creates a tenant-approved support access grant with an audit event', async () => {
     const createdGrant = {
       id: 'grant_1',

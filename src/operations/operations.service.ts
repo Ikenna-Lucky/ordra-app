@@ -20,6 +20,7 @@ import {
   TenantRetentionSubject,
   TenantSubscriptionStatus,
 } from '@prisma/client';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { PrismaService } from '../database/prisma.service';
 import { PaystackCheckoutService } from '../payment-gateways/paystack-checkout.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -210,17 +211,25 @@ export class OperationsService {
     };
   }
 
-  listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
-    return this.prisma.backgroundJob.findMany({
-      where: {
-        tenantId: context.tenantId,
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.jobType ? { jobType: query.jobType } : {}),
-      },
-      include: this.backgroundJobInclude(),
-      orderBy: { createdAt: 'desc' },
-      take: query.take ?? 50,
-    });
+  async listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
+    const where = {
+      tenantId: context.tenantId,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.jobType ? { jobType: query.jobType } : {}),
+    };
+    const pagination = paginationFromQuery(query);
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.backgroundJob.findMany({
+        where,
+        include: this.backgroundJobInclude(),
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.backgroundJob.count({ where }),
+    ]);
+
+    return paginatedResponse(items, pagination, total);
   }
 
   async getBackgroundJob(context: TenantContext, jobId: string) {

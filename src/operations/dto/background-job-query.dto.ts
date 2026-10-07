@@ -16,5 +16,19 @@ export class BackgroundJobQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  page?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => Number(value))
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => Number(value))
+  @IsInt()
+  @Min(1)
+  @Max(100)
   take?: number;
 }
