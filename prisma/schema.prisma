@@ -240,6 +240,19 @@ enum SupportAccessGrantStatus {
   EXPIRED
 }
 
+enum PlatformOperatorRole {
+  OWNER
+  ADMIN
+  SUPPORT
+  BILLING
+  READONLY
+}
+
+enum PlatformOperatorStatus {
+  ACTIVE
+  DISABLED
+}
+
 enum TenantRetentionSubject {
   AUDIT_EVENTS
   STORED_FILES
@@ -1336,6 +1349,50 @@ model PlatformSubscriptionInvoice {
 
   @@unique([tenantId, reference])
   @@index([tenantId, status, dueDate])
+}
+
+model PlatformOperator {
+  id           String                 @id @default(uuid())
+  email        String                 @unique
+  displayName  String
+  passwordHash String?
+  role         PlatformOperatorRole   @default(SUPPORT)
+  status       PlatformOperatorStatus @default(ACTIVE)
+  sessions     PlatformSession[]
+  auditEvents  PlatformAuditEvent[]
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  @@index([status, role])
+}
+
+model PlatformSession {
+  id         String           @id @default(uuid())
+  operatorId String
+  operator   PlatformOperator @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+  tokenHash  String           @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([operatorId])
+  @@index([expiresAt])
+}
+
+model PlatformAuditEvent {
+  id         String            @id @default(uuid())
+  operatorId String?
+  operator   PlatformOperator? @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json              @default("{}")
+  createdAt  DateTime          @default(now())
+
+  @@index([operatorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
 }
 
 model SupportAccessGrant {
