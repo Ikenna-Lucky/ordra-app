@@ -18,6 +18,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { MasterDataModule } from './master-data/master-data.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OperationsModule } from './operations/operations.module';
+import { PaymentGatewaysModule } from './payment-gateways/payment-gateways.module';
 import { PlatformAuthModule } from './platform-auth/platform-auth.module';
 import { PlatformOperationsModule } from './platform-operations/platform-operations.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
@@ -65,6 +66,7 @@ import { WorkersModule } from './workers/workers.module';
     FilesModule,
     NotificationsModule,
     OperationsModule,
+    PaymentGatewaysModule,
     PlatformAuthModule,
     PlatformOperationsModule,
     ReportsModule,
