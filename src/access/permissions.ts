@@ -88,6 +88,10 @@ export const ORDRA_PERMISSIONS = [
     description: 'View tenant subscription and platform billing records.',
   },
   {
+    key: 'operations.billing.pay',
+    description: 'Create and verify tenant platform subscription payments.',
+  },
+  {
     key: 'operations.usage.read',
     description: 'View tenant usage, workload and storage summary metrics.',
   },

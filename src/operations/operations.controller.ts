@@ -47,7 +47,7 @@ export class OperationsController {
   }
 
   @Post('subscription/invoices/:invoiceId/payment-link')
-  @RequirePermission('operations.billing.read')
+  @RequirePermission('operations.billing.pay')
   @AllowSubscriptionPaymentAction()
   initializePlatformInvoicePayment(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
     return this.operations.initializePlatformInvoicePayment(
@@ -57,7 +57,7 @@ export class OperationsController {
   }
 
   @Post('subscription/invoices/:invoiceId/verify-payment')
-  @RequirePermission('operations.billing.read')
+  @RequirePermission('operations.billing.pay')
   @AllowSubscriptionPaymentAction()
   verifyPlatformInvoicePayment(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
     return this.operations.verifyPlatformInvoicePayment(
