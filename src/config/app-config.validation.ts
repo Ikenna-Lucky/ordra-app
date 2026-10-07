@@ -13,6 +13,9 @@ const appConfigSchema = z
     STORAGE_ACCESS_KEY_ID: z.string().min(1).optional(),
     STORAGE_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     STORAGE_PUBLIC_BASE_URL: z.string().url().optional(),
+    PAYMENT_GATEWAY_PROVIDER: z.enum(['disabled', 'paystack']).default('disabled'),
+    PAYSTACK_SECRET_KEY: z.string().min(1).optional(),
+    PAYSTACK_CALLBACK_URL: z.string().url().optional(),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -35,6 +38,14 @@ const appConfigSchema = z
           message: `${key} is required when STORAGE_PROVIDER=s3_compatible.`,
         });
       }
+    }
+
+    if (config.PAYMENT_GATEWAY_PROVIDER === 'paystack' && !config.PAYSTACK_SECRET_KEY) {
+      context.addIssue({
+        code: 'custom',
+        path: ['PAYSTACK_SECRET_KEY'],
+        message: 'PAYSTACK_SECRET_KEY is required when PAYMENT_GATEWAY_PROVIDER=paystack.',
+      });
     }
   });
 

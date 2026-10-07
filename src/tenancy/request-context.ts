@@ -10,6 +10,7 @@ export function tenantContextFromRequest(request: Request): TenantContext {
     return {
       tenantId: authenticatedRequest.auth.tenantId,
       userId: authenticatedRequest.auth.userId,
+      membershipId: authenticatedRequest.auth.membershipId,
     };
   }
 

@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { MembershipStatus, NotificationType, Prisma } from '@prisma/client';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { ListNotificationsQueryDto } from './dto/list-notifications-query.dto';
@@ -24,16 +25,24 @@ type CreateNotificationInput = {
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  listMyNotifications(context: TenantContext, query: ListNotificationsQueryDto) {
-    return this.prisma.notification.findMany({
-      where: {
-        tenantId: context.tenantId,
-        recipientUserId: context.userId,
-        ...(query.unreadOnly ? { readAt: null } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      take: query.take ?? 50,
-    });
+  async listMyNotifications(context: TenantContext, query: ListNotificationsQueryDto) {
+    const where = {
+      tenantId: context.tenantId,
+      recipientUserId: context.userId,
+      ...(query.unreadOnly ? { readAt: null } : {}),
+    };
+    const pagination = paginationFromQuery(query);
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.notification.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.notification.count({ where }),
+    ]);
+
+    return paginatedResponse(items, pagination, total);
   }
 
   async getUnreadCount(context: TenantContext) {

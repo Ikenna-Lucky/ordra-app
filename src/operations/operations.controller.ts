@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { AllowSubscriptionPaymentAction } from '../common/decorators/allow-subscription-payment-action.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
@@ -45,6 +46,26 @@ export class OperationsController {
     return this.operations.listPlatformInvoices(tenantContextFromRequest(request));
   }
 
+  @Post('subscription/invoices/:invoiceId/payment-link')
+  @RequirePermission('operations.billing.pay')
+  @AllowSubscriptionPaymentAction()
+  initializePlatformInvoicePayment(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
+    return this.operations.initializePlatformInvoicePayment(
+      tenantContextFromRequest(request),
+      invoiceId,
+    );
+  }
+
+  @Post('subscription/invoices/:invoiceId/verify-payment')
+  @RequirePermission('operations.billing.pay')
+  @AllowSubscriptionPaymentAction()
+  verifyPlatformInvoicePayment(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
+    return this.operations.verifyPlatformInvoicePayment(
+      tenantContextFromRequest(request),
+      invoiceId,
+    );
+  }
+
   @Post('tenant-export')
   @RequirePermission('operations.data_export.manage')
   requestTenantExport(@Req() request: Request, @Body() dto: RequestTenantExportDto) {
@@ -59,10 +80,7 @@ export class OperationsController {
 
   @Post('support-access/grants')
   @RequirePermission('operations.support_access.manage')
-  createSupportAccessGrant(
-    @Req() request: Request,
-    @Body() dto: CreateSupportAccessGrantDto,
-  ) {
+  createSupportAccessGrant(@Req() request: Request, @Body() dto: CreateSupportAccessGrantDto) {
     return this.operations.createSupportAccessGrant(tenantContextFromRequest(request), dto);
   }
 
@@ -73,7 +91,11 @@ export class OperationsController {
     @Param('grantId') grantId: string,
     @Body() dto: RevokeSupportAccessGrantDto,
   ) {
-    return this.operations.revokeSupportAccessGrant(tenantContextFromRequest(request), grantId, dto);
+    return this.operations.revokeSupportAccessGrant(
+      tenantContextFromRequest(request),
+      grantId,
+      dto,
+    );
   }
 
   @Get('retention-policies')

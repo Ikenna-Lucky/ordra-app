@@ -102,7 +102,14 @@ export class AuthService {
       },
       include: {
         user: true,
-        tenant: true,
+        tenant: {
+          include: {
+            subscriptions: {
+              orderBy: { currentPeriodEnd: 'desc' },
+              take: 1,
+            },
+          },
+        },
         membership: {
           include: {
             roles: {
@@ -122,6 +129,176 @@ export class AuthService {
     });
   }
 
+  async getCurrentUserContext(sessionId: string) {
+    const session = await this.prisma.session.findFirst({
+      where: {
+        id: sessionId,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        tenant: { status: 'ACTIVE' },
+        membership: { status: 'ACTIVE' },
+      },
+      select: {
+        id: true,
+        expiresAt: true,
+        createdAt: true,
+        tenantId: true,
+        userId: true,
+        membershipId: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            displayName: true,
+          },
+        },
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            status: true,
+            countryCode: true,
+            baseCurrency: true,
+            subscriptions: {
+              orderBy: { currentPeriodEnd: 'desc' },
+              take: 1,
+              select: {
+                id: true,
+                status: true,
+                currentPeriodStart: true,
+                currentPeriodEnd: true,
+                graceUntil: true,
+                platformPlan: {
+                  select: {
+                    id: true,
+                    code: true,
+                    name: true,
+                    priceMinor: true,
+                    currencyCode: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        membership: {
+          select: {
+            id: true,
+            status: true,
+            roles: {
+              select: {
+                role: {
+                  select: {
+                    id: true,
+                    name: true,
+                    description: true,
+                    isSystem: true,
+                    permissions: {
+                      select: {
+                        permission: {
+                          select: {
+                            key: true,
+                            description: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            branchScopes: {
+              select: {
+                branch: {
+                  select: {
+                    id: true,
+                    name: true,
+                    code: true,
+                    isActive: true,
+                  },
+                },
+              },
+            },
+            warehouseScopes: {
+              select: {
+                warehouse: {
+                  select: {
+                    id: true,
+                    branchId: true,
+                    name: true,
+                    code: true,
+                    isActive: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!session) {
+      throw new UnauthorizedException('A valid bearer session is required.');
+    }
+
+    const roles = session.membership.roles
+      .map(({ role }) => ({
+        id: role.id,
+        name: role.name,
+        description: role.description,
+        isSystem: role.isSystem,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+
+    const permissions = this.uniqueSortedPermissions(session.membership.roles);
+    const subscription = session.tenant.subscriptions[0] ?? null;
+
+    return {
+      session: {
+        id: session.id,
+        expiresAt: session.expiresAt,
+        createdAt: session.createdAt,
+      },
+      user: session.user,
+      tenant: {
+        id: session.tenant.id,
+        name: session.tenant.name,
+        slug: session.tenant.slug,
+        status: session.tenant.status,
+        countryCode: session.tenant.countryCode,
+        baseCurrency: session.tenant.baseCurrency,
+      },
+      activeBranch: null,
+      membership: {
+        id: session.membership.id,
+        status: session.membership.status,
+        roles,
+        branchScopes: session.membership.branchScopes
+          .map(({ branch }) => branch)
+          .sort((left, right) => left.code.localeCompare(right.code)),
+        warehouseScopes: session.membership.warehouseScopes
+          .map(({ warehouse }) => warehouse)
+          .sort((left, right) => left.code.localeCompare(right.code)),
+      },
+      permissions,
+      subscription: subscription
+        ? {
+            id: subscription.id,
+            status: subscription.status,
+            currentPeriodStart: subscription.currentPeriodStart,
+            currentPeriodEnd: subscription.currentPeriodEnd,
+            graceUntil: subscription.graceUntil,
+            plan: subscription.platformPlan,
+          }
+        : null,
+      platform: {
+        isPlatformOperator: false,
+        role: null,
+      },
+    };
+  }
+
   async revokeSession(sessionId: string) {
     const session = await this.prisma.session.update({
       where: { id: sessionId },
@@ -138,5 +315,23 @@ export class AuthService {
     );
 
     return { revoked: true };
+  }
+
+  private uniqueSortedPermissions(
+    roles: Array<{
+      role: {
+        permissions: Array<{
+          permission: {
+            key: string;
+          };
+        }>;
+      };
+    }>,
+  ) {
+    return Array.from(
+      new Set(
+        roles.flatMap(({ role }) => role.permissions.map(({ permission }) => permission.key)),
+      ),
+    ).sort();
   }
 }

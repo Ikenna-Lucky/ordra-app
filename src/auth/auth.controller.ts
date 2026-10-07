@@ -16,7 +16,7 @@ export class AuthController {
   @Get('me')
   @UseGuards(AuthGuard)
   me(@Req() request: AuthenticatedRequest) {
-    return request.auth;
+    return this.auth.getCurrentUserContext(request.auth!.sessionId);
   }
 
   @Post('logout')

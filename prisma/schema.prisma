@@ -234,6 +234,10 @@ enum PlatformInvoiceStatus {
   CANCELLED
 }
 
+enum PlatformPaymentProvider {
+  PAYSTACK
+}
+
 enum SupportAccessGrantStatus {
   ACTIVE
   REVOKED
@@ -1335,20 +1339,46 @@ model TenantSubscription {
 }
 
 model PlatformSubscriptionInvoice {
-  id             String                @id @default(uuid())
-  tenantId       String
-  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  reference      String
-  amountMinor    Int
-  currencyCode   String                @default("NGN")
-  status         PlatformInvoiceStatus @default(ISSUED)
-  dueDate        DateTime
-  confirmedPaidAt DateTime?
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
+  id                  String                        @id @default(uuid())
+  tenantId            String
+  tenant              Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  reference           String
+  amountMinor         Int
+  currencyCode        String                        @default("NGN")
+  status              PlatformInvoiceStatus         @default(ISSUED)
+  dueDate             DateTime
+  confirmedPaidAt     DateTime?
+  paymentProvider     PlatformPaymentProvider?
+  providerReference   String?
+  providerAccessCode  String?
+  paymentCheckoutUrl  String?
+  paymentInitiatedAt  DateTime?
+  providerConfirmedAt DateTime?
+  paymentEvents       PlatformPaymentWebhookEvent[]
+  createdAt           DateTime                      @default(now())
+  updatedAt           DateTime                      @updatedAt
 
   @@unique([tenantId, reference])
+  @@unique([paymentProvider, providerReference])
   @@index([tenantId, status, dueDate])
+}
+
+model PlatformPaymentWebhookEvent {
+  id              String                       @id @default(uuid())
+  provider        PlatformPaymentProvider
+  providerEventId String
+  eventType       String
+  invoiceId       String?
+  invoice         PlatformSubscriptionInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  payloadJson     Json                         @default("{}")
+  processedAt     DateTime?
+  ignoredAt       DateTime?
+  errorMessage    String?
+  createdAt       DateTime                     @default(now())
+
+  @@unique([provider, providerEventId])
+  @@index([provider, eventType, createdAt])
+  @@index([invoiceId])
 }
 
 model PlatformOperator {

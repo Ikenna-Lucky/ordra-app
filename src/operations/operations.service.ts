@@ -9,6 +9,8 @@ import {
   JournalStatus,
   MembershipStatus,
   PartnerType,
+  PlatformInvoiceStatus,
+  PlatformPaymentProvider,
   Prisma,
   ProductType,
   PurchaseOrderStatus,
@@ -16,8 +18,11 @@ import {
   SupportAccessGrantStatus,
   SupplierBillStatus,
   TenantRetentionSubject,
+  TenantSubscriptionStatus,
 } from '@prisma/client';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { PrismaService } from '../database/prisma.service';
+import { PaystackCheckoutService } from '../payment-gateways/paystack-checkout.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
@@ -27,7 +32,10 @@ import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 
 @Injectable()
 export class OperationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly paystackCheckout: PaystackCheckoutService,
+  ) {}
 
   async getUsageSummary(context: TenantContext) {
     const tenantWhere = { tenantId: context.tenantId };
@@ -203,17 +211,25 @@ export class OperationsService {
     };
   }
 
-  listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
-    return this.prisma.backgroundJob.findMany({
-      where: {
-        tenantId: context.tenantId,
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.jobType ? { jobType: query.jobType } : {}),
-      },
-      include: this.backgroundJobInclude(),
-      orderBy: { createdAt: 'desc' },
-      take: query.take ?? 50,
-    });
+  async listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
+    const where = {
+      tenantId: context.tenantId,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.jobType ? { jobType: query.jobType } : {}),
+    };
+    const pagination = paginationFromQuery(query);
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.backgroundJob.findMany({
+        where,
+        include: this.backgroundJobInclude(),
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.backgroundJob.count({ where }),
+    ]);
+
+    return paginatedResponse(items, pagination, total);
   }
 
   async getBackgroundJob(context: TenantContext, jobId: string) {
@@ -250,6 +266,265 @@ export class OperationsService {
     return this.prisma.platformSubscriptionInvoice.findMany({
       where: { tenantId: context.tenantId },
       orderBy: [{ dueDate: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async initializePlatformInvoicePayment(context: TenantContext, invoiceId: string) {
+    const invoice = await this.prisma.platformSubscriptionInvoice.findFirst({
+      where: {
+        id: invoiceId,
+        tenantId: context.tenantId,
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            memberships: {
+              where: {
+                id: context.membershipId,
+              },
+              include: {
+                user: { select: { email: true, displayName: true } },
+              },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+    if (!invoice) {
+      throw new NotFoundException('Platform subscription invoice not found for this tenant.');
+    }
+
+    if (invoice.status === PlatformInvoiceStatus.CONFIRMED_PAID) {
+      throw new BadRequestException('Platform subscription invoice is already paid.');
+    }
+
+    if (invoice.status === PlatformInvoiceStatus.CANCELLED) {
+      throw new BadRequestException('Platform subscription invoice is cancelled.');
+    }
+
+    if (
+      invoice.paymentProvider === PlatformPaymentProvider.PAYSTACK &&
+      invoice.paymentCheckoutUrl &&
+      invoice.providerAccessCode &&
+      invoice.providerReference
+    ) {
+      return {
+        authorizationUrl: invoice.paymentCheckoutUrl,
+        accessCode: invoice.providerAccessCode,
+        reference: invoice.providerReference,
+      };
+    }
+
+    if (!context.membershipId) {
+      throw new BadRequestException('Authenticated membership context is required.');
+    }
+
+    const payerEmail = invoice.tenant.memberships[0]?.user.email;
+
+    if (!payerEmail) {
+      throw new BadRequestException('A billing contact email is required to start payment.');
+    }
+
+    const checkout = await this.paystackCheckout.initializeCheckout({
+      email: payerEmail,
+      amountMinor: invoice.amountMinor,
+      currencyCode: invoice.currencyCode,
+      reference: invoice.reference,
+      metadata: {
+        tenantId: invoice.tenantId,
+        tenantSlug: invoice.tenant.slug,
+        tenantName: invoice.tenant.name,
+        invoiceId: invoice.id,
+        invoiceReference: invoice.reference,
+        initiatedByUserId: context.userId,
+      },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.platformSubscriptionInvoice.update({
+        where: { id: invoice.id },
+        data: {
+          paymentProvider: PlatformPaymentProvider.PAYSTACK,
+          providerReference: checkout.reference,
+          providerAccessCode: checkout.accessCode,
+          paymentCheckoutUrl: checkout.authorizationUrl,
+          paymentInitiatedAt: new Date(),
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'PLATFORM_SUBSCRIPTION_PAYMENT_LINK_CREATED',
+          entityType: 'PlatformSubscriptionInvoice',
+          entityId: invoice.id,
+          metadata: {
+            provider: PlatformPaymentProvider.PAYSTACK,
+            reference: checkout.reference,
+            amountMinor: invoice.amountMinor,
+            currencyCode: invoice.currencyCode,
+          },
+        },
+      });
+    });
+
+    return checkout;
+  }
+
+  async verifyPlatformInvoicePayment(context: TenantContext, invoiceId: string) {
+    const invoice = await this.prisma.platformSubscriptionInvoice.findFirst({
+      where: {
+        id: invoiceId,
+        tenantId: context.tenantId,
+      },
+    });
+
+    if (!invoice) {
+      throw new NotFoundException('Platform subscription invoice not found for this tenant.');
+    }
+
+    if (invoice.status === PlatformInvoiceStatus.CANCELLED) {
+      throw new BadRequestException('Platform subscription invoice is cancelled.');
+    }
+
+    const reference = invoice.providerReference ?? invoice.reference;
+    const verification = await this.paystackCheckout.verifyTransaction(reference);
+
+    if (
+      verification.reference !== reference ||
+      verification.amountMinor !== invoice.amountMinor ||
+      verification.currencyCode !== invoice.currencyCode
+    ) {
+      throw new BadRequestException('Paystack verification does not match the invoice.');
+    }
+
+    if (verification.status !== 'success') {
+      await this.recordPaymentVerificationAudit(context, invoice.id, {
+        provider: PlatformPaymentProvider.PAYSTACK,
+        reference,
+        status: verification.status,
+        gatewayResponse: verification.gatewayResponse,
+        matched: true,
+        confirmed: false,
+      });
+
+      return {
+        verified: true,
+        confirmed: false,
+        status: verification.status,
+        gatewayResponse: verification.gatewayResponse,
+      };
+    }
+
+    if (invoice.status === PlatformInvoiceStatus.CONFIRMED_PAID) {
+      return {
+        verified: true,
+        confirmed: true,
+        alreadyConfirmed: true,
+        status: verification.status,
+      };
+    }
+
+    const paidAt = verification.paidAt ?? new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.platformSubscriptionInvoice.update({
+        where: { id: invoice.id },
+        data: {
+          status: PlatformInvoiceStatus.CONFIRMED_PAID,
+          confirmedPaidAt: paidAt,
+          paymentProvider: PlatformPaymentProvider.PAYSTACK,
+          providerReference: verification.reference,
+          providerConfirmedAt: paidAt,
+        },
+      });
+
+      await this.activateCurrentSubscription(tx, invoice.tenantId);
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'PLATFORM_SUBSCRIPTION_PAYMENT_VERIFIED',
+          entityType: 'PlatformSubscriptionInvoice',
+          entityId: invoice.id,
+          metadata: {
+            provider: PlatformPaymentProvider.PAYSTACK,
+            reference: verification.reference,
+            amountMinor: verification.amountMinor,
+            currencyCode: verification.currencyCode,
+            gatewayResponse: verification.gatewayResponse,
+          },
+        },
+      });
+
+      await tx.platformAuditEvent.create({
+        data: {
+          action: 'PLATFORM_SUBSCRIPTION_INVOICE_CONFIRMED_BY_PAYSTACK_VERIFY',
+          entityType: 'PlatformSubscriptionInvoice',
+          entityId: invoice.id,
+          metadata: {
+            tenantId: invoice.tenantId,
+            provider: PlatformPaymentProvider.PAYSTACK,
+            reference: verification.reference,
+            amountMinor: verification.amountMinor,
+            currencyCode: verification.currencyCode,
+            gatewayResponse: verification.gatewayResponse,
+          },
+        },
+      });
+    });
+
+    return {
+      verified: true,
+      confirmed: true,
+      status: verification.status,
+    };
+  }
+
+  private async activateCurrentSubscription(tx: Prisma.TransactionClient, tenantId: string) {
+    const subscription = await tx.tenantSubscription.findFirst({
+      where: { tenantId },
+      orderBy: { currentPeriodEnd: 'desc' },
+    });
+
+    if (
+      !subscription ||
+      subscription.status === TenantSubscriptionStatus.ACTIVE ||
+      subscription.status === TenantSubscriptionStatus.CANCELLED
+    ) {
+      return;
+    }
+
+    await tx.tenantSubscription.update({
+      where: { id: subscription.id },
+      data: {
+        status: TenantSubscriptionStatus.ACTIVE,
+        graceUntil: null,
+      },
+    });
+  }
+
+  private async recordPaymentVerificationAudit(
+    context: TenantContext,
+    invoiceId: string,
+    metadata: Prisma.InputJsonObject,
+  ) {
+    await this.prisma.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.userId,
+        action: 'PLATFORM_SUBSCRIPTION_PAYMENT_VERIFICATION_CHECKED',
+        entityType: 'PlatformSubscriptionInvoice',
+        entityId: invoiceId,
+        metadata,
+      },
     });
   }
 
@@ -513,7 +788,9 @@ export class OperationsService {
       subject === TenantRetentionSubject.SUPPORT_ACCESS_GRANTS
     ) {
       if (retainForDays < 365) {
-        throw new BadRequestException('Audit and support access records must be retained for at least 365 days.');
+        throw new BadRequestException(
+          'Audit and support access records must be retained for at least 365 days.',
+        );
       }
     }
   }
