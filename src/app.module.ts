@@ -9,6 +9,7 @@ import { DatabaseModule } from './database/database.module';
 import { DocumentRendersModule } from './document-renders/document-renders.module';
 import { EmailDispatchModule } from './email-dispatch/email-dispatch.module';
 import { ExportsModule } from './exports/exports.module';
+import { FilesModule } from './files/files.module';
 import { FinanceModule } from './finance/finance.module';
 import { HealthModule } from './health/health.module';
 import { IdentityModule } from './identity/identity.module';
@@ -59,6 +60,7 @@ import { WorkersModule } from './workers/workers.module';
     DocumentRendersModule,
     EmailDispatchModule,
     ExportsModule,
+    FilesModule,
     NotificationsModule,
     OperationsModule,
     ReportsModule,
