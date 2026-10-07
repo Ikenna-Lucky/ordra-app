@@ -87,6 +87,56 @@ describe('PaystackCheckoutService', () => {
       }),
     ).rejects.toBeInstanceOf(BadGatewayException);
   });
+
+  it('verifies a Paystack transaction by reference', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({
+        status: true,
+        data: {
+          status: 'success',
+          reference: 'ORDRA-INV-001',
+          amount: 2500000,
+          currency: 'NGN',
+          paid_at: '2026-10-07T12:00:00.000Z',
+          gateway_response: 'Successful',
+        },
+      }),
+    });
+    global.fetch = fetchMock as never;
+    const service = new PaystackCheckoutService(config() as never);
+
+    await expect(service.verifyTransaction('ORDRA-INV-001')).resolves.toEqual({
+      status: 'success',
+      reference: 'ORDRA-INV-001',
+      amountMinor: 2500000,
+      currencyCode: 'NGN',
+      paidAt: new Date('2026-10-07T12:00:00.000Z'),
+      gatewayResponse: 'Successful',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.paystack.co/transaction/verify/ORDRA-INV-001',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer test_secret',
+        },
+      },
+    );
+  });
+
+  it('rejects incomplete Paystack verification responses', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({ status: true, data: { status: 'success' } }),
+    }) as never;
+    const service = new PaystackCheckoutService(config() as never);
+
+    await expect(service.verifyTransaction('ORDRA-INV-001')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+  });
 });
 
 function config(overrides: Record<string, string | undefined> = {}) {

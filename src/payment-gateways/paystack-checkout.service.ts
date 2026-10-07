@@ -15,6 +15,15 @@ export type PaystackCheckoutInitialization = {
   reference: string;
 };
 
+export type PaystackTransactionVerification = {
+  status: string;
+  reference: string;
+  amountMinor: number;
+  currencyCode: string;
+  paidAt: Date | null;
+  gatewayResponse?: string;
+};
+
 type PaystackInitializeResponse = {
   status?: boolean;
   message?: string;
@@ -22,6 +31,20 @@ type PaystackInitializeResponse = {
     authorization_url?: string;
     access_code?: string;
     reference?: string;
+  };
+};
+
+type PaystackVerifyResponse = {
+  status?: boolean;
+  message?: string;
+  data?: {
+    status?: string;
+    reference?: string;
+    amount?: number;
+    currency?: string;
+    paid_at?: string | null;
+    paidAt?: string | null;
+    gateway_response?: string;
   };
 };
 
@@ -82,6 +105,42 @@ export class PaystackCheckoutService {
     };
   }
 
+  async verifyTransaction(reference: string): Promise<PaystackTransactionVerification> {
+    const secretKey = this.paystackSecretKey();
+    const response = await fetch(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+        },
+      },
+    );
+
+    const responseBody = (await response.json().catch(() => null)) as PaystackVerifyResponse | null;
+
+    if (!response.ok || responseBody?.status !== true) {
+      throw new BadGatewayException(
+        responseBody?.message ?? 'Paystack transaction verification failed.',
+      );
+    }
+
+    const data = responseBody.data;
+
+    if (!data?.status || !data.reference || typeof data.amount !== 'number' || !data.currency) {
+      throw new BadGatewayException('Paystack verification response was incomplete.');
+    }
+
+    return {
+      status: data.status,
+      reference: data.reference,
+      amountMinor: data.amount,
+      currencyCode: data.currency.toUpperCase(),
+      paidAt: this.parseDate(data.paid_at ?? data.paidAt),
+      gatewayResponse: data.gateway_response,
+    };
+  }
+
   private paystackSecretKey() {
     if (this.config.get<string>('PAYMENT_GATEWAY_PROVIDER') !== 'paystack') {
       throw new UnauthorizedException('Paystack checkout is not enabled.');
@@ -94,5 +153,14 @@ export class PaystackCheckoutService {
     }
 
     return secretKey;
+  }
+
+  private parseDate(value: string | null | undefined) {
+    if (!value) {
+      return null;
+    }
+
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
   }
 }

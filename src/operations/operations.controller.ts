@@ -56,6 +56,16 @@ export class OperationsController {
     );
   }
 
+  @Post('subscription/invoices/:invoiceId/verify-payment')
+  @RequirePermission('operations.billing.read')
+  @AllowSubscriptionPaymentAction()
+  verifyPlatformInvoicePayment(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
+    return this.operations.verifyPlatformInvoicePayment(
+      tenantContextFromRequest(request),
+      invoiceId,
+    );
+  }
+
   @Post('tenant-export')
   @RequirePermission('operations.data_export.manage')
   requestTenantExport(@Req() request: Request, @Body() dto: RequestTenantExportDto) {
