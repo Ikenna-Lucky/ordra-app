@@ -19,6 +19,7 @@ import { MasterDataModule } from './master-data/master-data.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OperationsModule } from './operations/operations.module';
 import { PlatformAuthModule } from './platform-auth/platform-auth.module';
+import { PlatformOperationsModule } from './platform-operations/platform-operations.module';
 import { PurchasingModule } from './purchasing/purchasing.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
@@ -65,6 +66,7 @@ import { WorkersModule } from './workers/workers.module';
     NotificationsModule,
     OperationsModule,
     PlatformAuthModule,
+    PlatformOperationsModule,
     ReportsModule,
     AuditModule,
     IdempotencyModule,
