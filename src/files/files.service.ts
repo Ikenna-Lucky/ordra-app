@@ -1,14 +1,17 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, StoredFileVisibility } from '@prisma/client';
-import { createHash } from 'crypto';
 import { PrismaService } from '../database/prisma.service';
+import { StorageService } from '../storage/storage.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 
 @Injectable()
 export class FilesService {
   private readonly downloadUrlTtlMinutes = 5;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async createDownloadUrl(context: TenantContext, fileId: string) {
     const file = await this.prisma.storedFile.findFirst({
@@ -34,8 +37,12 @@ export class FilesService {
     this.assertFileIsDownloadable(file);
 
     const expiresAt = this.addMinutes(new Date(), this.downloadUrlTtlMinutes);
-    const downloadToken = this.placeholderDownloadToken(context.tenantId, file.id, expiresAt);
-    const downloadUrl = `ordra://stored-files/${file.id}?token=${downloadToken}`;
+    const download = this.storage.createDownloadUrl({
+      storageKey: file.storageKey,
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      expiresAt,
+    });
 
     await this.prisma.auditEvent.create({
       data: {
@@ -59,9 +66,9 @@ export class FilesService {
       sizeBytes: file.sizeBytes,
       checksum: file.checksum,
       visibility: file.visibility,
-      downloadUrl,
+      downloadUrl: download.downloadUrl,
       expiresAt: expiresAt.toISOString(),
-      provider: 'PLACEHOLDER',
+      provider: download.provider,
     };
   }
 
@@ -89,12 +96,6 @@ export class FilesService {
         throw new BadRequestException('Export file has expired and cannot be downloaded.');
       }
     }
-  }
-
-  private placeholderDownloadToken(tenantId: string, fileId: string, expiresAt: Date) {
-    return createHash('sha256')
-      .update(`${tenantId}:${fileId}:${expiresAt.toISOString()}`)
-      .digest('hex');
   }
 
   private addMinutes(date: Date, minutes: number) {

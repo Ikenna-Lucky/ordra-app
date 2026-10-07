@@ -12,7 +12,13 @@ describe('FilesService', () => {
         create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
       },
     };
-    const service = new FilesService(prisma as never);
+    const storage = {
+      createDownloadUrl: jest.fn().mockReturnValue({
+        provider: 'placeholder',
+        downloadUrl: 'ordra://stored-files/tenants%2Ftenant_1%2Fexports%2Fexport_1.json?token=abc',
+      }),
+    };
+    const service = new FilesService(prisma as never, storage as never);
 
     const result = await service.createDownloadUrl(
       { tenantId: 'tenant_1', userId: 'user_1' },
@@ -41,10 +47,18 @@ describe('FilesService', () => {
       sizeBytes: 512,
       checksum: 'checksum_1',
       visibility: StoredFileVisibility.EXPORT,
-      provider: 'PLACEHOLDER',
+      provider: 'placeholder',
     });
-    expect(result.downloadUrl).toContain('ordra://stored-files/file_1?token=');
+    expect(result.downloadUrl).toBe(
+      'ordra://stored-files/tenants%2Ftenant_1%2Fexports%2Fexport_1.json?token=abc',
+    );
     expect(typeof result.expiresAt).toBe('string');
+    expect(storage.createDownloadUrl).toHaveBeenCalledWith({
+      storageKey: 'tenants/tenant_1/exports/export_1.json',
+      fileName: 'tenant-export-export_1.json',
+      mimeType: 'application/json',
+      expiresAt: expect.any(Date) as Date,
+    });
     expect(prisma.auditEvent.create).toHaveBeenCalledWith({
       data: {
         tenantId: 'tenant_1',
@@ -70,7 +84,7 @@ describe('FilesService', () => {
         create: jest.fn(),
       },
     };
-    const service = new FilesService(prisma as never);
+    const service = new FilesService(prisma as never, { createDownloadUrl: jest.fn() } as never);
 
     await expect(
       service.createDownloadUrl({ tenantId: 'tenant_2', userId: 'user_1' }, 'file_1'),
@@ -98,7 +112,7 @@ describe('FilesService', () => {
         create: jest.fn(),
       },
     };
-    const service = new FilesService(prisma as never);
+    const service = new FilesService(prisma as never, { createDownloadUrl: jest.fn() } as never);
 
     await expect(
       service.createDownloadUrl({ tenantId: 'tenant_1', userId: 'user_1' }, 'file_1'),
