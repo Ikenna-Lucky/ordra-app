@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
 import { AuthenticatedRequest } from '../auth/auth.types';
+import { SubscriptionAccessService } from '../auth/subscription-access.service';
 import { REQUIRED_PERMISSION_KEY } from '../common/decorators/require-permission.decorator';
 import { OrdraPermissionKey } from './permissions';
 
@@ -17,6 +18,7 @@ export class AccessGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly auth: AuthService,
+    private readonly subscriptionAccess: SubscriptionAccessService,
   ) {}
 
   async canActivate(context: ExecutionContext) {
@@ -37,6 +39,8 @@ export class AccessGuard implements CanActivate {
     if (!session) {
       throw new UnauthorizedException('A valid bearer session is required.');
     }
+
+    this.subscriptionAccess.assertHttpMethodAllowed(session, request.method);
 
     request.auth = {
       sessionId: session.id,

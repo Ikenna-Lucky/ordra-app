@@ -102,7 +102,14 @@ export class AuthService {
       },
       include: {
         user: true,
-        tenant: true,
+        tenant: {
+          include: {
+            subscriptions: {
+              orderBy: { currentPeriodEnd: 'desc' },
+              take: 1,
+            },
+          },
+        },
         membership: {
           include: {
             roles: {
