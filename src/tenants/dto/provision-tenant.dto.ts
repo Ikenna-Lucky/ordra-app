@@ -23,6 +23,11 @@ export class ProvisionTenantDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^[A-Za-z0-9_-]{2,20}$/)
+  marketCode?: string;
+
+  @IsOptional()
+  @IsString()
   @Matches(/^[A-Z]{2}$/)
   countryCode?: string;
 

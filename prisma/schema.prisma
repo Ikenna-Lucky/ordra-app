@@ -480,6 +480,8 @@ model Tenant {
   name                        String
   slug                        String                       @unique
   status                      TenantStatus                 @default(ACTIVE)
+  marketProfileId             String?
+  marketProfile               MarketProfile?               @relation(fields: [marketProfileId], references: [id], onDelete: SetNull)
   countryCode                 String                       @default("NG")
   baseCurrency                String                       @default("NGN")
   createdAt                   DateTime                     @default(now())
@@ -552,6 +554,28 @@ model Tenant {
   sessions                    Session[]
 
   @@index([status])
+  @@index([marketProfileId])
+}
+
+model MarketProfile {
+  id                        String   @id @default(uuid())
+  code                      String   @unique
+  name                      String
+  countryCode               String
+  defaultCurrency           String
+  defaultTimezone           String
+  defaultLocale             String
+  taxLabel                  String?
+  supportedCurrenciesJson   Json     @default("[]")
+  paymentProvidersJson      Json     @default("[]")
+  invoiceComplianceJson     Json     @default("{}")
+  isActive                  Boolean  @default(true)
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+  tenants                   Tenant[]
+
+  @@index([countryCode, isActive])
+  @@index([defaultCurrency, isActive])
 }
 
 model Branch {

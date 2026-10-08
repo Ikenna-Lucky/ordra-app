@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { BackgroundJobStatus, EmailDispatchStatus } from '@prisma/client';
+import { BackgroundJobStatus, EmailDispatchStatus, Prisma } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
@@ -29,12 +29,15 @@ export class TenantsService {
         });
       }
 
+      const market = await this.resolveMarketProfile(tx, dto);
+
       const tenant = await tx.tenant.create({
         data: {
           name: dto.tenantName,
           slug: dto.tenantSlug,
-          countryCode: dto.countryCode ?? 'NG',
-          baseCurrency: dto.baseCurrency ?? 'NGN',
+          marketProfileId: market.id,
+          countryCode: market.countryCode,
+          baseCurrency: market.baseCurrency,
         },
       });
 
@@ -111,6 +114,9 @@ export class TenantsService {
           entityId: tenant.id,
           metadata: {
             tenantSlug: tenant.slug,
+            marketCode: market.code,
+            countryCode: tenant.countryCode,
+            baseCurrency: tenant.baseCurrency,
             branchCode: branch.code,
             warehouseCode: warehouse.code,
           },
@@ -127,6 +133,7 @@ export class TenantsService {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: context.tenantId },
       include: {
+        marketProfile: true,
         branches: { orderBy: { code: 'asc' } },
         warehouses: { orderBy: { code: 'asc' } },
       },
@@ -147,6 +154,7 @@ export class TenantsService {
         name: true,
         slug: true,
         status: true,
+        marketProfile: true,
         countryCode: true,
         baseCurrency: true,
         createdAt: true,
@@ -224,6 +232,24 @@ export class TenantsService {
         queuedDocumentRenderCount,
         queuedReportSnapshotCount,
       },
+    };
+  }
+
+  private async resolveMarketProfile(tx: Prisma.TransactionClient, dto: ProvisionTenantDto) {
+    const marketCode = (dto.marketCode ?? dto.countryCode ?? 'NG').toUpperCase();
+    const marketProfile = await tx.marketProfile.findUnique({
+      where: { code: marketCode },
+    });
+
+    if (!marketProfile || !marketProfile.isActive) {
+      throw new NotFoundException('Active market profile not found.');
+    }
+
+    return {
+      id: marketProfile.id,
+      code: marketProfile.code,
+      countryCode: dto.countryCode ?? marketProfile.countryCode,
+      baseCurrency: dto.baseCurrency ?? marketProfile.defaultCurrency,
     };
   }
 
