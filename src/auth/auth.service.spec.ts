@@ -130,6 +130,7 @@ describe('AuthService', () => {
         status: TenantStatus.ACTIVE,
         countryCode: 'NG',
         baseCurrency: 'NGN',
+        marketSettings: null,
       },
       activeBranch: null,
       membership: {

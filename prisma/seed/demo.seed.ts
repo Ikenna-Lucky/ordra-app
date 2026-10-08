@@ -84,6 +84,33 @@ async function main() {
       },
     });
 
+    await tx.tenantMarketSettings.upsert({
+      where: { tenantId: tenant.id },
+      update: {
+        marketProfileId: nigeriaMarket.id,
+        countryCode: 'NG',
+        baseCurrency: 'NGN',
+        timezone: nigeriaMarket.defaultTimezone,
+        locale: nigeriaMarket.defaultLocale,
+        taxLabel: nigeriaMarket.taxLabel,
+        supportedCurrenciesJson: nigeriaMarket.supportedCurrenciesJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+      },
+      create: {
+        tenantId: tenant.id,
+        marketProfileId: nigeriaMarket.id,
+        countryCode: 'NG',
+        baseCurrency: 'NGN',
+        timezone: nigeriaMarket.defaultTimezone,
+        locale: nigeriaMarket.defaultLocale,
+        taxLabel: nigeriaMarket.taxLabel,
+        supportedCurrenciesJson: nigeriaMarket.supportedCurrenciesJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+      },
+    });
+
     const branch = await tx.branch.upsert({
       where: { tenantId_code: { tenantId: tenant.id, code: 'MAIN' } },
       update: {

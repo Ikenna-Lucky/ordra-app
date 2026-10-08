@@ -160,6 +160,23 @@ export class AuthService {
             status: true,
             countryCode: true,
             baseCurrency: true,
+            marketSettings: {
+              select: {
+                countryCode: true,
+                baseCurrency: true,
+                timezone: true,
+                locale: true,
+                taxLabel: true,
+                supportedCurrenciesJson: true,
+                enabledPaymentProvidersJson: true,
+                marketProfile: {
+                  select: {
+                    code: true,
+                    name: true,
+                  },
+                },
+              },
+            },
             subscriptions: {
               orderBy: { currentPeriodEnd: 'desc' },
               take: 1,
@@ -268,6 +285,22 @@ export class AuthService {
         status: session.tenant.status,
         countryCode: session.tenant.countryCode,
         baseCurrency: session.tenant.baseCurrency,
+        marketSettings: session.tenant.marketSettings
+          ? {
+              market: session.tenant.marketSettings.marketProfile,
+              countryCode: session.tenant.marketSettings.countryCode,
+              baseCurrency: session.tenant.marketSettings.baseCurrency,
+              timezone: session.tenant.marketSettings.timezone,
+              locale: session.tenant.marketSettings.locale,
+              taxLabel: session.tenant.marketSettings.taxLabel,
+              supportedCurrencies: this.jsonStringArray(
+                session.tenant.marketSettings.supportedCurrenciesJson,
+              ),
+              enabledPaymentProviders: this.jsonStringArray(
+                session.tenant.marketSettings.enabledPaymentProvidersJson,
+              ),
+            }
+          : null,
       },
       activeBranch: null,
       membership: {
@@ -333,5 +366,13 @@ export class AuthService {
         roles.flatMap(({ role }) => role.permissions.map(({ permission }) => permission.key)),
       ),
     ).sort();
+  }
+
+  private jsonStringArray(value: unknown) {
+    if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      return [];
+    }
+
+    return value;
   }
 }

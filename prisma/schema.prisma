@@ -476,16 +476,17 @@ enum ReturnStatus {
 }
 
 model Tenant {
-  id                          String                       @id @default(uuid())
+  id                          String                        @id @default(uuid())
   name                        String
-  slug                        String                       @unique
-  status                      TenantStatus                 @default(ACTIVE)
+  slug                        String                        @unique
+  status                      TenantStatus                  @default(ACTIVE)
   marketProfileId             String?
-  marketProfile               MarketProfile?               @relation(fields: [marketProfileId], references: [id], onDelete: SetNull)
-  countryCode                 String                       @default("NG")
-  baseCurrency                String                       @default("NGN")
-  createdAt                   DateTime                     @default(now())
-  updatedAt                   DateTime                     @updatedAt
+  marketProfile               MarketProfile?                @relation(fields: [marketProfileId], references: [id], onDelete: SetNull)
+  countryCode                 String                        @default("NG")
+  baseCurrency                String                        @default("NGN")
+  marketSettings              TenantMarketSettings?
+  createdAt                   DateTime                      @default(now())
+  updatedAt                   DateTime                      @updatedAt
   branches                    Branch[]
   warehouses                  Warehouse[]
   memberships                 Membership[]
@@ -558,24 +559,47 @@ model Tenant {
 }
 
 model MarketProfile {
-  id                        String   @id @default(uuid())
-  code                      String   @unique
-  name                      String
-  countryCode               String
-  defaultCurrency           String
-  defaultTimezone           String
-  defaultLocale             String
-  taxLabel                  String?
-  supportedCurrenciesJson   Json     @default("[]")
-  paymentProvidersJson      Json     @default("[]")
-  invoiceComplianceJson     Json     @default("{}")
-  isActive                  Boolean  @default(true)
-  createdAt                 DateTime @default(now())
-  updatedAt                 DateTime @updatedAt
-  tenants                   Tenant[]
+  id                      String                 @id @default(uuid())
+  code                    String                 @unique
+  name                    String
+  countryCode             String
+  defaultCurrency         String
+  defaultTimezone         String
+  defaultLocale           String
+  taxLabel                String?
+  supportedCurrenciesJson Json                   @default("[]")
+  paymentProvidersJson    Json                   @default("[]")
+  invoiceComplianceJson   Json                   @default("{}")
+  isActive                Boolean                @default(true)
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+  tenants                 Tenant[]
+  tenantMarketSettings    TenantMarketSettings[]
 
   @@index([countryCode, isActive])
   @@index([defaultCurrency, isActive])
+}
+
+model TenantMarketSettings {
+  id                          String         @id @default(uuid())
+  tenantId                    String         @unique
+  tenant                      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  marketProfileId             String?
+  marketProfile               MarketProfile? @relation(fields: [marketProfileId], references: [id], onDelete: SetNull)
+  countryCode                 String
+  baseCurrency                String
+  timezone                    String
+  locale                      String
+  taxLabel                    String?
+  supportedCurrenciesJson     Json           @default("[]")
+  enabledPaymentProvidersJson Json           @default("[]")
+  invoiceComplianceJson       Json           @default("{}")
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
+
+  @@index([tenantId, countryCode])
+  @@index([marketProfileId])
+  @@index([baseCurrency])
 }
 
 model Branch {
@@ -647,17 +671,17 @@ model User {
   approvedReturns             Return[]                     @relation("ApprovedReturns")
   lockedAccountingPeriods     AccountingPeriod[]           @relation("LockedAccountingPeriods")
   postedJournals              Journal[]                    @relation("PostedJournals")
-  createdStoredFiles          StoredFile[]                  @relation("CreatedStoredFiles")
-  createdBackgroundJobs       BackgroundJob[]               @relation("CreatedBackgroundJobs")
-  requestedEmailDispatches    EmailDispatch[]               @relation("RequestedEmailDispatches")
-  createdDocumentTemplates    DocumentTemplate[]            @relation("CreatedDocumentTemplates")
-  notifications               Notification[]                @relation("UserNotifications")
-  notificationPreferences     NotificationPreference[]       @relation("UserNotificationPreferences")
-  createdSavedReports         SavedReport[]                 @relation("CreatedSavedReports")
-  requestedReportSnapshots    ReportSnapshot[]              @relation("RequestedReportSnapshots")
-  approvedSupportAccessGrants SupportAccessGrant[]          @relation("ApprovedSupportAccessGrants")
-  revokedSupportAccessGrants  SupportAccessGrant[]          @relation("RevokedSupportAccessGrants")
-  updatedRetentionPolicies    TenantRetentionPolicy[]        @relation("UpdatedRetentionPolicies")
+  createdStoredFiles          StoredFile[]                 @relation("CreatedStoredFiles")
+  createdBackgroundJobs       BackgroundJob[]              @relation("CreatedBackgroundJobs")
+  requestedEmailDispatches    EmailDispatch[]              @relation("RequestedEmailDispatches")
+  createdDocumentTemplates    DocumentTemplate[]           @relation("CreatedDocumentTemplates")
+  notifications               Notification[]               @relation("UserNotifications")
+  notificationPreferences     NotificationPreference[]     @relation("UserNotificationPreferences")
+  createdSavedReports         SavedReport[]                @relation("CreatedSavedReports")
+  requestedReportSnapshots    ReportSnapshot[]             @relation("RequestedReportSnapshots")
+  approvedSupportAccessGrants SupportAccessGrant[]         @relation("ApprovedSupportAccessGrants")
+  revokedSupportAccessGrants  SupportAccessGrant[]         @relation("RevokedSupportAccessGrants")
+  updatedRetentionPolicies    TenantRetentionPolicy[]      @relation("UpdatedRetentionPolicies")
 }
 
 model Membership {
@@ -1017,22 +1041,22 @@ model TaxCode {
 }
 
 model BankAccount {
-  id                  String            @id @default(uuid())
+  id                  String              @id @default(uuid())
   tenantId            String
-  tenant              Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   name                String
   bankName            String?
   accountNumberMasked String?
-  currencyCode        String            @default("NGN")
+  currencyCode        String              @default("NGN")
   ledgerAccountId     String?
-  ledgerAccount       ChartAccount?     @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
-  isActive            Boolean           @default(true)
+  ledgerAccount       ChartAccount?       @relation(fields: [ledgerAccountId], references: [id], onDelete: SetNull)
+  isActive            Boolean             @default(true)
   bankStatements      BankStatement[]
   bankStatementLines  BankStatementLine[]
   customerPayments    CustomerPayment[]
   supplierPayments    SupplierPayment[]
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   @@unique([tenantId, name])
   @@index([tenantId, isActive])
@@ -1061,23 +1085,23 @@ model BankStatement {
 }
 
 model BankStatementLine {
-  id                 String                         @id @default(uuid())
+  id                 String                       @id @default(uuid())
   tenantId           String
-  tenant             Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant             Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   bankStatementId    String
-  bankStatement      BankStatement                  @relation(fields: [bankStatementId], references: [id], onDelete: Cascade)
+  bankStatement      BankStatement                @relation(fields: [bankStatementId], references: [id], onDelete: Cascade)
   bankAccountId      String
-  bankAccount        BankAccount                    @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  bankAccount        BankAccount                  @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
   transactionDate    DateTime
   direction          BankStatementLineDirection
   amountMinor        Int
-  matchedAmountMinor Int                            @default(0)
-  status             BankReconciliationLineStatus   @default(UNMATCHED)
+  matchedAmountMinor Int                          @default(0)
+  status             BankReconciliationLineStatus @default(UNMATCHED)
   description        String?
   externalReference  String?
   matches            BankReconciliationMatch[]
-  createdAt          DateTime                       @default(now())
-  updatedAt          DateTime                       @updatedAt
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
 
   @@index([tenantId, bankStatementId])
   @@index([tenantId, bankAccountId, transactionDate])
@@ -1164,10 +1188,10 @@ model ExportJob {
   filtersJson Json?
   status      ExportJobStatus @default(QUEUED)
   fileId      String?
-  file        StoredFile?      @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  file        StoredFile?     @relation(fields: [fileId], references: [id], onDelete: SetNull)
   expiresAt   DateTime?
   jobId       String
-  job         BackgroundJob    @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  job         BackgroundJob   @relation(fields: [jobId], references: [id], onDelete: Restrict)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
@@ -1199,26 +1223,26 @@ model DocumentRender {
 }
 
 model EmailDispatch {
-  id             String              @id @default(uuid())
-  tenantId       String
-  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  recipientEmail String
-  subject        String
-  bodyText       String?
-  bodyHtml       String?
-  status         EmailDispatchStatus @default(QUEUED)
-  entityType     String?
-  entityId       String?
-  jobId          String
-  job            BackgroundJob       @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  id                String              @id @default(uuid())
+  tenantId          String
+  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipientEmail    String
+  subject           String
+  bodyText          String?
+  bodyHtml          String?
+  status            EmailDispatchStatus @default(QUEUED)
+  entityType        String?
+  entityId          String?
+  jobId             String
+  job               BackgroundJob       @relation(fields: [jobId], references: [id], onDelete: Restrict)
   requestedByUserId String?
-  requestedByUser   User?           @relation("RequestedEmailDispatches", fields: [requestedByUserId], references: [id], onDelete: SetNull)
-  attemptCount   Int                 @default(0)
-  sentAt         DateTime?
-  failedAt       DateTime?
-  errorMessage   String?
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
+  requestedByUser   User?               @relation("RequestedEmailDispatches", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  attemptCount      Int                 @default(0)
+  sentAt            DateTime?
+  failedAt          DateTime?
+  errorMessage      String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
   @@index([tenantId, status, createdAt])
   @@index([tenantId, recipientEmail, createdAt])
@@ -1248,19 +1272,19 @@ model DocumentTemplate {
 }
 
 model Notification {
-  id              String           @id @default(uuid())
-  tenantId        String
-  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  recipientUserId String
-  recipientUser   User             @relation("UserNotifications", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  id               String           @id @default(uuid())
+  tenantId         String
+  tenant           Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  recipientUserId  String
+  recipientUser    User             @relation("UserNotifications", fields: [recipientUserId], references: [id], onDelete: Restrict)
   notificationType NotificationType
-  title           String
-  body            String
-  entityType      String?
-  entityId        String?
-  readAt          DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  title            String
+  body             String
+  entityType       String?
+  entityId         String?
+  readAt           DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   @@index([tenantId, recipientUserId, readAt, createdAt])
   @@index([tenantId, notificationType, createdAt])
@@ -1332,16 +1356,16 @@ model ReportSnapshot {
 }
 
 model PlatformPlan {
-  id            String                     @id @default(uuid())
+  id            String               @id @default(uuid())
   name          String
-  code          String                     @unique
-  status        PlatformPlanStatus         @default(ACTIVE)
-  limitsJson    Json                       @default("{}")
+  code          String               @unique
+  status        PlatformPlanStatus   @default(ACTIVE)
+  limitsJson    Json                 @default("{}")
   priceMinor    Int?
-  currencyCode  String                     @default("NGN")
+  currencyCode  String               @default("NGN")
   subscriptions TenantSubscription[]
-  createdAt     DateTime                   @default(now())
-  updatedAt     DateTime                   @updatedAt
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@index([status])
 }
