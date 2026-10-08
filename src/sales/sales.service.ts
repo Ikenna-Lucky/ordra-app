@@ -23,6 +23,7 @@ import {
   StockReservationStatus,
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
+import { documentLocalizationSnapshot } from '../common/document-localization';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -360,7 +361,10 @@ export class SalesService {
       throw new NotFoundException('Invoice not found for this tenant.');
     }
 
-    return invoice;
+    return {
+      ...invoice,
+      documentLocalization: await this.tenantDocumentLocalization(context),
+    };
   }
 
   async postInvoice(context: TenantContext, invoiceId: string) {
@@ -2469,6 +2473,36 @@ export class SalesService {
     });
 
     return taxCompliancePolicy({ countryCode: tenant?.countryCode ?? 'NG' });
+  }
+
+  private async tenantDocumentLocalization(context: TenantContext) {
+    const settings = await this.prisma.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      select: {
+        countryCode: true,
+        baseCurrency: true,
+        timezone: true,
+        locale: true,
+        taxLabel: true,
+        invoiceComplianceJson: true,
+      },
+    });
+
+    if (settings) {
+      return documentLocalizationSnapshot(settings);
+    }
+
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { countryCode: true, baseCurrency: true },
+    });
+
+    return documentLocalizationSnapshot({
+      countryCode: tenant?.countryCode ?? 'NG',
+      baseCurrency: tenant?.baseCurrency ?? 'NGN',
+      timezone: 'Africa/Lagos',
+      locale: 'en-NG',
+    });
   }
 
   private async tenantTransactionCurrency(
