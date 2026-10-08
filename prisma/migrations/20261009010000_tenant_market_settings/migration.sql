@@ -60,7 +60,7 @@ SELECT
     COALESCE(mp."defaultTimezone", 'Africa/Lagos'),
     COALESCE(mp."defaultLocale", 'en-NG'),
     mp."taxLabel",
-    COALESCE(mp."supportedCurrenciesJson", jsonb_build_array(COALESCE(t."baseCurrency", 'NGN'))),
+    jsonb_build_array(COALESCE(t."baseCurrency", mp."defaultCurrency", 'NGN')),
     COALESCE(mp."paymentProvidersJson", '[]'::jsonb),
     COALESCE(mp."invoiceComplianceJson", '{}'::jsonb),
     CURRENT_TIMESTAMP,

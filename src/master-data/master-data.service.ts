@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PartnerType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBankAccountDto } from './dto/create-bank-account.dto';
@@ -90,7 +91,7 @@ export class MasterDataService {
     }
 
     await this.assertUnit(context, dto.baseUnitId);
-    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+    const currencyCode = await this.tenantTransactionCurrency(context, dto.currencyCode);
 
     const product = await this.prisma.product.create({
       data: {
@@ -224,7 +225,7 @@ export class MasterDataService {
       await this.assertChartAccount(context, dto.ledgerAccountId);
     }
 
-    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+    const currencyCode = await this.tenantTransactionCurrency(context, dto.currencyCode);
 
     const bankAccount = await this.prisma.bankAccount.create({
       data: {
@@ -256,7 +257,7 @@ export class MasterDataService {
   }
 
   async createPriceList(context: TenantContext, dto: CreatePriceListDto) {
-    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+    const currencyCode = await this.tenantTransactionCurrency(context, dto.currencyCode);
 
     const priceList = await this.prisma.priceList.create({
       data: {
@@ -334,7 +335,7 @@ export class MasterDataService {
     partnerType: PartnerType,
     dto: CreatePartnerDto,
   ) {
-    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+    const currencyCode = await this.tenantTransactionCurrency(context, dto.currencyCode);
 
     const partner = await this.prisma.partner.create({
       data: {
@@ -421,6 +422,14 @@ export class MasterDataService {
     });
 
     return tenant?.baseCurrency ?? 'NGN';
+  }
+
+  private async tenantTransactionCurrency(context: TenantContext, requestedCurrencyCode?: string) {
+    const baseCurrency = await this.tenantBaseCurrency(context);
+
+    return requestedCurrencyCode
+      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
+      : baseCurrency;
   }
 
   private async tenantCountryCode(context: TenantContext) {

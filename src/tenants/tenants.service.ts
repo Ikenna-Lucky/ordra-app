@@ -3,6 +3,10 @@ import { BackgroundJobStatus, EmailDispatchStatus, Prisma } from '@prisma/client
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
+import {
+  assertBaseCurrencyOnlyCurrency,
+  tenantCurrencyPolicy,
+} from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
@@ -47,7 +51,7 @@ export class TenantsService {
               timezone: market.timezone,
               locale: market.locale,
               taxLabel: market.taxLabel,
-              supportedCurrenciesJson: market.supportedCurrencies,
+              supportedCurrenciesJson: [market.baseCurrency],
               enabledPaymentProvidersJson: market.paymentProviders,
               invoiceComplianceJson: market.invoiceCompliance,
             },
@@ -286,21 +290,26 @@ export class TenantsService {
         ? await this.resolveMarketProfileByCode(tx, dto.marketCode)
         : tenant.marketProfile ?? current?.marketProfile ?? (await this.resolveMarketProfileByCode(tx, tenant.countryCode));
 
-      const supportedCurrencies = this.normalizedCurrencyCodes(
-        dto.supportedCurrencyCodes ?? this.jsonStringArray(current?.supportedCurrenciesJson) ?? this.jsonStringArray(market.supportedCurrenciesJson),
-      );
       const enabledPaymentProviders = this.normalizedProviderCodes(
         dto.enabledPaymentProviders ?? this.jsonStringArray(current?.enabledPaymentProvidersJson) ?? this.jsonStringArray(market.paymentProvidersJson),
       );
       const marketSupportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(market.supportedCurrenciesJson));
       const marketPaymentProviders = this.normalizedProviderCodes(this.jsonStringArray(market.paymentProvidersJson));
-      const baseCurrency = (dto.baseCurrency ?? current?.baseCurrency ?? market.defaultCurrency).toUpperCase();
+      const requestedBaseCurrency =
+        dto.baseCurrency ?? (dto.marketCode ? market.defaultCurrency : current?.baseCurrency ?? market.defaultCurrency);
+      const baseCurrency = assertBaseCurrencyOnlyCurrency(
+        requestedBaseCurrency,
+        market.defaultCurrency,
+      );
+      const tenantSupportedCurrencies = dto.supportedCurrencyCodes
+        ? this.normalizedCurrencyCodes(dto.supportedCurrencyCodes)
+        : [baseCurrency];
 
-      this.assertAllowedSubset(supportedCurrencies, marketSupportedCurrencies, 'Supported currency is not available for this market.');
+      this.assertAllowedSubset(tenantSupportedCurrencies, marketSupportedCurrencies, 'Supported currency is not available for this market.');
       this.assertAllowedSubset(enabledPaymentProviders, marketPaymentProviders, 'Payment provider is not available for this market.');
 
-      if (!supportedCurrencies.includes(baseCurrency)) {
-        throw new BadRequestException('Base currency must be one of the tenant supported currencies.');
+      if (tenantSupportedCurrencies.length !== 1 || tenantSupportedCurrencies[0] !== baseCurrency) {
+        throw new BadRequestException('This tenant can only enable its base currency for now.');
       }
 
       const updated = await tx.tenantMarketSettings.upsert({
@@ -312,7 +321,7 @@ export class TenantsService {
           timezone: dto.timezone ?? current?.timezone ?? market.defaultTimezone,
           locale: dto.locale ?? current?.locale ?? market.defaultLocale,
           taxLabel: dto.taxLabel ?? current?.taxLabel ?? market.taxLabel,
-          supportedCurrenciesJson: supportedCurrencies,
+          supportedCurrenciesJson: tenantSupportedCurrencies,
           enabledPaymentProvidersJson: enabledPaymentProviders,
           invoiceComplianceJson:
             this.inputJsonObject(dto.invoiceCompliance) ??
@@ -327,7 +336,7 @@ export class TenantsService {
           timezone: dto.timezone ?? market.defaultTimezone,
           locale: dto.locale ?? market.defaultLocale,
           taxLabel: dto.taxLabel ?? market.taxLabel,
-          supportedCurrenciesJson: supportedCurrencies,
+          supportedCurrenciesJson: tenantSupportedCurrencies,
           enabledPaymentProvidersJson: enabledPaymentProviders,
           invoiceComplianceJson:
             this.inputJsonObject(dto.invoiceCompliance) ?? this.jsonObject(market.invoiceComplianceJson),
@@ -372,7 +381,10 @@ export class TenantsService {
     const marketCode = (dto.marketCode ?? dto.countryCode ?? 'NG').toUpperCase();
     const marketProfile = await this.resolveMarketProfileByCode(tx, marketCode);
     const supportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(marketProfile.supportedCurrenciesJson));
-    const baseCurrency = (dto.baseCurrency ?? marketProfile.defaultCurrency).toUpperCase();
+    const baseCurrency = assertBaseCurrencyOnlyCurrency(
+      dto.baseCurrency ?? marketProfile.defaultCurrency,
+      marketProfile.defaultCurrency,
+    );
 
     if (!supportedCurrencies.includes(baseCurrency)) {
       throw new BadRequestException('Base currency must be one of the selected market supported currencies.');
@@ -426,7 +438,7 @@ export class TenantsService {
         timezone: marketProfile?.defaultTimezone ?? 'Africa/Lagos',
         locale: marketProfile?.defaultLocale ?? 'en-NG',
         taxLabel: marketProfile?.taxLabel,
-        supportedCurrenciesJson: this.jsonStringArray(marketProfile?.supportedCurrenciesJson) ?? [tenant.baseCurrency],
+        supportedCurrenciesJson: [tenant.baseCurrency],
         enabledPaymentProvidersJson: this.jsonStringArray(marketProfile?.paymentProvidersJson) ?? [],
         invoiceComplianceJson: marketProfile?.invoiceComplianceJson ?? {},
       },
@@ -469,6 +481,7 @@ export class TenantsService {
       taxLabel: settings.taxLabel,
       supportedCurrencies: this.jsonStringArray(settings.supportedCurrenciesJson) ?? [],
       enabledPaymentProviders: this.jsonStringArray(settings.enabledPaymentProvidersJson) ?? [],
+      currencyPolicy: tenantCurrencyPolicy(settings.baseCurrency),
       invoiceCompliance: settings.invoiceComplianceJson,
       createdAt: settings.createdAt,
       updatedAt: settings.updatedAt,

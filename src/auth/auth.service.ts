@@ -1,5 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { tenantCurrencyPolicy } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { PasswordService } from './password.service';
@@ -299,6 +300,7 @@ export class AuthService {
               enabledPaymentProviders: this.jsonStringArray(
                 session.tenant.marketSettings.enabledPaymentProvidersJson,
               ),
+              currencyPolicy: tenantCurrencyPolicy(session.tenant.marketSettings.baseCurrency),
             }
           : null,
       },

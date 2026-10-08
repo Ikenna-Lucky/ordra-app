@@ -11,6 +11,7 @@ import {
   SupplierPaymentMethod,
   StockMovementType,
 } from '@prisma/client';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -547,7 +548,7 @@ export class PurchasingService {
 
       const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
       const totals = this.calculateTotals(lineDrafts);
-      const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context, tx));
+      const currencyCode = await this.tenantTransactionCurrency(context, tx, dto.currencyCode);
 
       const order = await tx.purchaseOrder.create({
         data: {
@@ -634,7 +635,9 @@ export class PurchasingService {
           warehouseId,
           orderDate,
           expectedDate,
-          currencyCode: dto.currencyCode ?? order.currencyCode,
+          currencyCode: dto.currencyCode
+            ? await this.tenantTransactionCurrency(context, tx, dto.currencyCode)
+            : order.currencyCode,
           subtotalMinor: totals.subtotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
@@ -1473,6 +1476,18 @@ export class PurchasingService {
     });
 
     return tenant?.baseCurrency ?? 'NGN';
+  }
+
+  private async tenantTransactionCurrency(
+    context: TenantContext,
+    tx: Prisma.TransactionClient,
+    requestedCurrencyCode?: string,
+  ) {
+    const baseCurrency = await this.tenantBaseCurrency(context, tx);
+
+    return requestedCurrencyCode
+      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
+      : baseCurrency;
   }
 
   private prorateMinorAmount(amountMinor: number, quantity: Prisma.Decimal, totalQuantity: Prisma.Decimal) {
