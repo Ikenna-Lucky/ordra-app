@@ -8,6 +8,7 @@ import {
 } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../../src/access/permissions';
 import { PasswordService } from '../../src/auth/password.service';
+import { seedMarketProfiles } from './market-profiles.seed';
 
 const prisma = new PrismaClient();
 const passwords = new PasswordService();
@@ -19,6 +20,12 @@ const DEMO_EFFECTIVE_FROM = new Date('2026-10-01T00:00:00.000Z');
 
 async function main() {
   await prisma.$transaction(async (tx) => {
+    await seedMarketProfiles(tx);
+
+    const nigeriaMarket = await tx.marketProfile.findUniqueOrThrow({
+      where: { code: 'NG' },
+    });
+
     for (const permission of ORDRA_PERMISSIONS) {
       await tx.permission.upsert({
         where: { key: permission.key },
@@ -64,14 +71,43 @@ async function main() {
       where: { slug: DEMO_TENANT_SLUG },
       update: {
         name: 'Ordra Demo Stores',
+        marketProfileId: nigeriaMarket.id,
         countryCode: 'NG',
         baseCurrency: 'NGN',
       },
       create: {
         name: 'Ordra Demo Stores',
         slug: DEMO_TENANT_SLUG,
+        marketProfileId: nigeriaMarket.id,
         countryCode: 'NG',
         baseCurrency: 'NGN',
+      },
+    });
+
+    await tx.tenantMarketSettings.upsert({
+      where: { tenantId: tenant.id },
+      update: {
+        marketProfileId: nigeriaMarket.id,
+        countryCode: 'NG',
+        baseCurrency: 'NGN',
+        timezone: nigeriaMarket.defaultTimezone,
+        locale: nigeriaMarket.defaultLocale,
+        taxLabel: nigeriaMarket.taxLabel,
+        supportedCurrenciesJson: ['NGN'],
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+      },
+      create: {
+        tenantId: tenant.id,
+        marketProfileId: nigeriaMarket.id,
+        countryCode: 'NG',
+        baseCurrency: 'NGN',
+        timezone: nigeriaMarket.defaultTimezone,
+        locale: nigeriaMarket.defaultLocale,
+        taxLabel: nigeriaMarket.taxLabel,
+        supportedCurrenciesJson: ['NGN'],
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
       },
     });
 

@@ -490,6 +490,7 @@ describe('OperationsService', () => {
 
   it('initializes a tenant platform invoice payment link with Paystack', async () => {
     const checkout = {
+      provider: PlatformPaymentProvider.PAYSTACK,
       authorizationUrl: 'https://checkout.paystack.com/access_code',
       accessCode: 'access_code',
       reference: 'ORDRA-INV-001',
@@ -510,10 +511,10 @@ describe('OperationsService', () => {
       },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const paystackCheckout = {
+    const checkoutGateway = {
       initializeCheckout: jest.fn().mockResolvedValue(checkout),
     };
-    const service = new OperationsService(prisma as never, paystackCheckout as never);
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
 
     await expect(
       service.initializePlatformInvoicePayment(
@@ -550,7 +551,7 @@ describe('OperationsService', () => {
         },
       },
     });
-    expect(paystackCheckout.initializeCheckout).toHaveBeenCalledWith({
+    expect(checkoutGateway.initializeCheckout).toHaveBeenCalledWith({
       email: 'billing@tenant.test',
       amountMinor: 2500000,
       currencyCode: 'NGN',
@@ -604,10 +605,10 @@ describe('OperationsService', () => {
         ),
       },
     };
-    const paystackCheckout = {
+    const checkoutGateway = {
       initializeCheckout: jest.fn(),
     };
-    const service = new OperationsService(prisma as never, paystackCheckout as never);
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
 
     await expect(
       service.initializePlatformInvoicePayment(
@@ -619,12 +620,13 @@ describe('OperationsService', () => {
         'platform_invoice_1',
       ),
     ).resolves.toEqual({
+      provider: PlatformPaymentProvider.PAYSTACK,
       authorizationUrl: 'https://checkout.paystack.com/access_code',
       accessCode: 'access_code',
       reference: 'ORDRA-INV-001',
     });
 
-    expect(paystackCheckout.initializeCheckout).not.toHaveBeenCalled();
+    expect(checkoutGateway.initializeCheckout).not.toHaveBeenCalled();
   });
 
   it('verifies a successful Paystack payment and confirms the tenant invoice', async () => {
@@ -657,8 +659,10 @@ describe('OperationsService', () => {
       },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
     };
-    const paystackCheckout = {
+    const checkoutGateway = {
+      currentProvider: jest.fn().mockReturnValue(PlatformPaymentProvider.PAYSTACK),
       verifyTransaction: jest.fn().mockResolvedValue({
+        provider: PlatformPaymentProvider.PAYSTACK,
         status: 'success',
         reference: 'ORDRA-INV-001',
         amountMinor: 2500000,
@@ -667,7 +671,7 @@ describe('OperationsService', () => {
         gatewayResponse: 'Successful',
       }),
     };
-    const service = new OperationsService(prisma as never, paystackCheckout as never);
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
 
     await expect(
       service.verifyPlatformInvoicePayment(
@@ -680,7 +684,10 @@ describe('OperationsService', () => {
       status: 'success',
     });
 
-    expect(paystackCheckout.verifyTransaction).toHaveBeenCalledWith('ORDRA-INV-001');
+    expect(checkoutGateway.verifyTransaction).toHaveBeenCalledWith(
+      PlatformPaymentProvider.PAYSTACK,
+      'ORDRA-INV-001',
+    );
     expect(tx.platformSubscriptionInvoice.update).toHaveBeenCalledWith({
       where: { id: 'platform_invoice_1' },
       data: {
@@ -740,8 +747,10 @@ describe('OperationsService', () => {
         create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
       },
     };
-    const paystackCheckout = {
+    const checkoutGateway = {
+      currentProvider: jest.fn().mockReturnValue(PlatformPaymentProvider.PAYSTACK),
       verifyTransaction: jest.fn().mockResolvedValue({
+        provider: PlatformPaymentProvider.PAYSTACK,
         status: 'abandoned',
         reference: 'ORDRA-INV-001',
         amountMinor: 2500000,
@@ -750,7 +759,7 @@ describe('OperationsService', () => {
         gatewayResponse: 'Abandoned',
       }),
     };
-    const service = new OperationsService(prisma as never, paystackCheckout as never);
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
 
     await expect(
       service.verifyPlatformInvoicePayment(
@@ -789,8 +798,10 @@ describe('OperationsService', () => {
         findFirst: jest.fn().mockResolvedValue(platformInvoiceFixture()),
       },
     };
-    const paystackCheckout = {
+    const checkoutGateway = {
+      currentProvider: jest.fn().mockReturnValue(PlatformPaymentProvider.PAYSTACK),
       verifyTransaction: jest.fn().mockResolvedValue({
+        provider: PlatformPaymentProvider.PAYSTACK,
         status: 'success',
         reference: 'ORDRA-INV-001',
         amountMinor: 100,
@@ -798,14 +809,14 @@ describe('OperationsService', () => {
         paidAt: new Date('2026-10-07T12:00:00.000Z'),
       }),
     };
-    const service = new OperationsService(prisma as never, paystackCheckout as never);
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
 
     await expect(
       service.verifyPlatformInvoicePayment(
         { tenantId: 'tenant_1', userId: 'user_1' },
         'platform_invoice_1',
       ),
-    ).rejects.toThrow('Paystack verification does not match the invoice.');
+    ).rejects.toThrow('Payment verification does not match the invoice.');
   });
 
   it('rejects short retention windows for audit-sensitive records', async () => {

@@ -13,6 +13,7 @@ import {
   Prisma,
   SupplierPaymentStatus,
 } from '@prisma/client';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
@@ -432,6 +433,12 @@ export class FinanceService {
         throw new BadRequestException('Bank statement reference already exists for this tenant.');
       }
 
+      const currencyCode = await this.tenantTransactionCurrency(
+        context,
+        tx,
+        dto.currencyCode ?? bankAccount.currencyCode,
+      );
+
       const statement = await tx.bankStatement.create({
         data: {
           tenantId: context.tenantId,
@@ -439,7 +446,7 @@ export class FinanceService {
           reference,
           periodStart,
           periodEnd,
-          currencyCode: dto.currencyCode ?? bankAccount.currencyCode,
+          currencyCode,
           openingBalanceMinor: dto.openingBalanceMinor,
           closingBalanceMinor: dto.closingBalanceMinor,
           lines: {
@@ -1672,6 +1679,19 @@ export class FinanceService {
     if (endDate < startDate) {
       throw new BadRequestException(message);
     }
+  }
+
+  private async tenantTransactionCurrency(
+    context: TenantContext,
+    tx: Prisma.TransactionClient,
+    requestedCurrencyCode: string,
+  ) {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { baseCurrency: true },
+    });
+
+    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, tenant?.baseCurrency ?? 'NGN');
   }
 
   private async assertTenantPartner(

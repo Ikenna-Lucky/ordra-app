@@ -6,6 +6,7 @@ import {
   DocumentRenderStatus,
   Prisma,
 } from '@prisma/client';
+import { documentLocalizationSnapshot } from '../common/document-localization';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateDocumentTemplateDto } from './dto/create-document-template.dto';
@@ -40,6 +41,7 @@ export class DocumentRendersService {
   async requestDocumentRender(context: TenantContext, dto: RequestDocumentRenderDto) {
     return this.prisma.$transaction(async (tx) => {
       await this.assertRenderableEntity(context, dto, tx);
+      const localization = await this.tenantDocumentLocalization(context, tx);
 
       // Rendering is queued separately so API requests stay quick and workers can retry safely.
       const backgroundJob = await tx.backgroundJob.create({
@@ -50,6 +52,7 @@ export class DocumentRendersService {
           payloadJson: {
             entityType: dto.entityType,
             entityId: dto.entityId,
+            localization,
           },
         },
       });
@@ -76,6 +79,12 @@ export class DocumentRendersService {
             sourceEntityType: render.entityType,
             sourceEntityId: render.entityId,
             backgroundJobId: backgroundJob.id,
+            localization: {
+              locale: localization.locale,
+              timezone: localization.timezone,
+              currencyCode: localization.currency.code,
+              taxLabel: localization.taxLabel,
+            },
           },
         },
       });
@@ -258,6 +267,42 @@ export class DocumentRendersService {
       job: true,
       file: true,
     };
+  }
+
+  private async tenantDocumentLocalization(
+    context: TenantContext,
+    tx: Prisma.TransactionClient,
+  ) {
+    const settings = await tx.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      select: {
+        countryCode: true,
+        baseCurrency: true,
+        timezone: true,
+        locale: true,
+        taxLabel: true,
+        invoiceComplianceJson: true,
+      },
+    });
+
+    if (settings) {
+      return documentLocalizationSnapshot(settings);
+    }
+
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: {
+        countryCode: true,
+        baseCurrency: true,
+      },
+    });
+
+    return documentLocalizationSnapshot({
+      countryCode: tenant?.countryCode ?? 'NG',
+      baseCurrency: tenant?.baseCurrency ?? 'NGN',
+      timezone: 'Africa/Lagos',
+      locale: 'en-NG',
+    });
   }
 
   private async findActiveDocumentTemplate(

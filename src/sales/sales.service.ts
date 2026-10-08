@@ -1,5 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  assertInvoiceComplianceAllowsPosting,
+  initialInvoiceExternalValidationStatus,
+  taxCompliancePolicy,
+} from '../common/tax-compliance-policy';
+import {
   CreditNoteStatus,
   CustomerPaymentMethod,
   InvoiceStatus,
@@ -17,6 +22,8 @@ import {
   StockReservation,
   StockReservationStatus,
 } from '@prisma/client';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
+import { documentLocalizationSnapshot } from '../common/document-localization';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -354,7 +361,10 @@ export class SalesService {
       throw new NotFoundException('Invoice not found for this tenant.');
     }
 
-    return invoice;
+    return {
+      ...invoice,
+      documentLocalization: await this.tenantDocumentLocalization(context),
+    };
   }
 
   async postInvoice(context: TenantContext, invoiceId: string) {
@@ -406,6 +416,11 @@ export class SalesService {
         if (invoice.grandTotalMinor <= 0 || invoice.outstandingMinor !== invoice.grandTotalMinor) {
           throw new BadRequestException('Invoice totals are not ready for posting.');
         }
+
+        assertInvoiceComplianceAllowsPosting(
+          await this.tenantTaxCompliancePolicy(context, tx),
+          invoice.externalValidationStatus,
+        );
 
         // Invoice status and its receivable journal must commit together to avoid orphan finance state.
         const journal = await this.finance.createPostedInvoiceJournal(context, invoice, tx);
@@ -1221,6 +1236,7 @@ export class SalesService {
 
       const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
       const totals = this.calculateTotals(lineDrafts);
+      const currencyCode = await this.tenantTransactionCurrency(context, tx, dto.currencyCode);
 
       const order = await tx.salesOrder.create({
         data: {
@@ -1231,7 +1247,7 @@ export class SalesService {
           warehouseId: dto.warehouseId,
           orderDate,
           dueDate,
-          currencyCode: dto.currencyCode ?? 'NGN',
+          currencyCode,
           subtotalMinor: totals.subtotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
@@ -1318,7 +1334,9 @@ export class SalesService {
           warehouseId: dto.warehouseId,
           orderDate,
           dueDate,
-          currencyCode: dto.currencyCode,
+          currencyCode: dto.currencyCode
+            ? await this.tenantTransactionCurrency(context, tx, dto.currencyCode)
+            : undefined,
           subtotalMinor: totals?.subtotalMinor,
           taxTotalMinor: totals?.taxTotalMinor,
           grandTotalMinor: totals?.grandTotalMinor,
@@ -1883,6 +1901,7 @@ export class SalesService {
         throw new BadRequestException('Invoice total must be greater than zero.');
       }
 
+      const compliancePolicy = await this.tenantTaxCompliancePolicy(context, tx);
       const invoice = await tx.invoice.create({
         data: {
           tenantId: context.tenantId,
@@ -1897,6 +1916,7 @@ export class SalesService {
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
           outstandingMinor: totals.grandTotalMinor,
+          externalValidationStatus: initialInvoiceExternalValidationStatus(compliancePolicy),
           lines: { create: invoiceLineDrafts },
         },
         include: {
@@ -1913,6 +1933,7 @@ export class SalesService {
         dispatchReference: dispatch.reference,
         salesOrderId: dispatch.salesOrderId,
         grandTotalMinor: invoice.grandTotalMinor,
+        externalValidationStatus: invoice.externalValidationStatus,
       });
 
       return invoice;
@@ -2421,6 +2442,79 @@ export class SalesService {
     if (!taxCode) {
       throw new NotFoundException('Tax code not found for this tenant.');
     }
+  }
+
+  private async tenantBaseCurrency(context: TenantContext, tx: Prisma.TransactionClient) {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { baseCurrency: true },
+    });
+
+    return tenant?.baseCurrency ?? 'NGN';
+  }
+
+  private async tenantTaxCompliancePolicy(context: TenantContext, tx: Prisma.TransactionClient) {
+    const settings = await tx.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      select: {
+        countryCode: true,
+        taxLabel: true,
+        invoiceComplianceJson: true,
+      },
+    });
+
+    if (settings) {
+      return taxCompliancePolicy(settings);
+    }
+
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { countryCode: true },
+    });
+
+    return taxCompliancePolicy({ countryCode: tenant?.countryCode ?? 'NG' });
+  }
+
+  private async tenantDocumentLocalization(context: TenantContext) {
+    const settings = await this.prisma.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      select: {
+        countryCode: true,
+        baseCurrency: true,
+        timezone: true,
+        locale: true,
+        taxLabel: true,
+        invoiceComplianceJson: true,
+      },
+    });
+
+    if (settings) {
+      return documentLocalizationSnapshot(settings);
+    }
+
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { countryCode: true, baseCurrency: true },
+    });
+
+    return documentLocalizationSnapshot({
+      countryCode: tenant?.countryCode ?? 'NG',
+      baseCurrency: tenant?.baseCurrency ?? 'NGN',
+      timezone: 'Africa/Lagos',
+      locale: 'en-NG',
+    });
+  }
+
+  private async tenantTransactionCurrency(
+    context: TenantContext,
+    tx: Prisma.TransactionClient,
+    requestedCurrencyCode?: string,
+  ) {
+    const baseCurrency = await this.tenantBaseCurrency(context, tx);
+
+    return requestedCurrencyCode
+      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
+      : baseCurrency;
   }
 
   private assertDateOrder(orderDate: Date, dueDate?: Date) {

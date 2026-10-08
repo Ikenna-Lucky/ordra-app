@@ -1,13 +1,19 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { BackgroundJobStatus, EmailDispatchStatus } from '@prisma/client';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BackgroundJobStatus, EmailDispatchStatus, Prisma } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
+import {
+  assertBaseCurrencyOnlyCurrency,
+  tenantCurrencyPolicy,
+} from '../common/currency-policy';
+import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
+import { UpdateTenantMarketSettingsDto } from './dto/update-tenant-market-settings.dto';
 
 @Injectable()
 export class TenantsService {
@@ -29,12 +35,28 @@ export class TenantsService {
         });
       }
 
+      const market = await this.resolveMarketProfile(tx, dto);
+
       const tenant = await tx.tenant.create({
         data: {
           name: dto.tenantName,
           slug: dto.tenantSlug,
-          countryCode: 'NG',
-          baseCurrency: 'NGN',
+          marketProfileId: market.id,
+          countryCode: market.countryCode,
+          baseCurrency: market.baseCurrency,
+          marketSettings: {
+            create: {
+              marketProfileId: market.id,
+              countryCode: market.countryCode,
+              baseCurrency: market.baseCurrency,
+              timezone: market.timezone,
+              locale: market.locale,
+              taxLabel: market.taxLabel,
+              supportedCurrenciesJson: [market.baseCurrency],
+              enabledPaymentProvidersJson: market.paymentProviders,
+              invoiceComplianceJson: market.invoiceCompliance,
+            },
+          },
         },
       });
 
@@ -111,6 +133,9 @@ export class TenantsService {
           entityId: tenant.id,
           metadata: {
             tenantSlug: tenant.slug,
+            marketCode: market.code,
+            countryCode: tenant.countryCode,
+            baseCurrency: tenant.baseCurrency,
             branchCode: branch.code,
             warehouseCode: warehouse.code,
           },
@@ -127,6 +152,10 @@ export class TenantsService {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: context.tenantId },
       include: {
+        marketProfile: true,
+        marketSettings: {
+          include: { marketProfile: true },
+        },
         branches: { orderBy: { code: 'asc' } },
         warehouses: { orderBy: { code: 'asc' } },
       },
@@ -147,6 +176,8 @@ export class TenantsService {
         name: true,
         slug: true,
         status: true,
+        marketProfile: true,
+        marketSettings: true,
         countryCode: true,
         baseCurrency: true,
         createdAt: true,
@@ -225,6 +256,288 @@ export class TenantsService {
         queuedReportSnapshotCount,
       },
     };
+  }
+
+  async getMarketSettings(context: TenantContext) {
+    const settings = await this.prisma.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      include: { marketProfile: true },
+    });
+
+    if (!settings) {
+      return this.createMissingMarketSettings(context);
+    }
+
+    return this.marketSettingsResponse(settings);
+  }
+
+  async updateMarketSettings(context: TenantContext, dto: UpdateTenantMarketSettingsDto) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.tenantMarketSettings.findUnique({
+        where: { tenantId: context.tenantId },
+        include: { marketProfile: true },
+      });
+
+      const tenant = await tx.tenant.findUnique({
+        where: { id: context.tenantId },
+        include: { marketProfile: true },
+      });
+
+      if (!tenant) {
+        throw new NotFoundException('Tenant not found.');
+      }
+
+      const market = dto.marketCode
+        ? await this.resolveMarketProfileByCode(tx, dto.marketCode)
+        : tenant.marketProfile ?? current?.marketProfile ?? (await this.resolveMarketProfileByCode(tx, tenant.countryCode));
+
+      const enabledPaymentProviders = this.normalizedProviderCodes(
+        dto.enabledPaymentProviders ?? this.jsonStringArray(current?.enabledPaymentProvidersJson) ?? this.jsonStringArray(market.paymentProvidersJson),
+      );
+      const marketSupportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(market.supportedCurrenciesJson));
+      const marketPaymentProviders = this.normalizedProviderCodes(this.jsonStringArray(market.paymentProvidersJson));
+      const requestedBaseCurrency =
+        dto.baseCurrency ?? (dto.marketCode ? market.defaultCurrency : current?.baseCurrency ?? market.defaultCurrency);
+      const baseCurrency = assertBaseCurrencyOnlyCurrency(
+        requestedBaseCurrency,
+        market.defaultCurrency,
+      );
+      const tenantSupportedCurrencies = dto.supportedCurrencyCodes
+        ? this.normalizedCurrencyCodes(dto.supportedCurrencyCodes)
+        : [baseCurrency];
+
+      this.assertAllowedSubset(tenantSupportedCurrencies, marketSupportedCurrencies, 'Supported currency is not available for this market.');
+      this.assertAllowedSubset(enabledPaymentProviders, marketPaymentProviders, 'Payment provider is not available for this market.');
+
+      if (tenantSupportedCurrencies.length !== 1 || tenantSupportedCurrencies[0] !== baseCurrency) {
+        throw new BadRequestException('This tenant can only enable its base currency for now.');
+      }
+
+      const updated = await tx.tenantMarketSettings.upsert({
+        where: { tenantId: context.tenantId },
+        update: {
+          marketProfileId: market.id,
+          countryCode: dto.countryCode ?? current?.countryCode ?? market.countryCode,
+          baseCurrency,
+          timezone: dto.timezone ?? current?.timezone ?? market.defaultTimezone,
+          locale: dto.locale ?? current?.locale ?? market.defaultLocale,
+          taxLabel: dto.taxLabel ?? current?.taxLabel ?? market.taxLabel,
+          supportedCurrenciesJson: tenantSupportedCurrencies,
+          enabledPaymentProvidersJson: enabledPaymentProviders,
+          invoiceComplianceJson:
+            this.inputJsonObject(dto.invoiceCompliance) ??
+            this.jsonObject(current?.invoiceComplianceJson) ??
+            this.jsonObject(market.invoiceComplianceJson),
+        },
+        create: {
+          tenantId: context.tenantId,
+          marketProfileId: market.id,
+          countryCode: dto.countryCode ?? market.countryCode,
+          baseCurrency,
+          timezone: dto.timezone ?? market.defaultTimezone,
+          locale: dto.locale ?? market.defaultLocale,
+          taxLabel: dto.taxLabel ?? market.taxLabel,
+          supportedCurrenciesJson: tenantSupportedCurrencies,
+          enabledPaymentProvidersJson: enabledPaymentProviders,
+          invoiceComplianceJson:
+            this.inputJsonObject(dto.invoiceCompliance) ?? this.jsonObject(market.invoiceComplianceJson),
+        },
+        include: { marketProfile: true },
+      });
+
+      await tx.tenant.update({
+        where: { id: context.tenantId },
+        data: {
+          marketProfileId: market.id,
+          countryCode: updated.countryCode,
+          baseCurrency: updated.baseCurrency,
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'TENANT_MARKET_SETTINGS_UPDATED',
+          entityType: 'TenantMarketSettings',
+          entityId: updated.id,
+          metadata: {
+            marketCode: market.code,
+            countryCode: updated.countryCode,
+            baseCurrency: updated.baseCurrency,
+            timezone: updated.timezone,
+            locale: updated.locale,
+            enabledPaymentProviders,
+          },
+        },
+      });
+
+      return updated;
+    });
+
+    return this.marketSettingsResponse(result);
+  }
+
+  private async resolveMarketProfile(tx: Prisma.TransactionClient, dto: ProvisionTenantDto) {
+    const marketCode = (dto.marketCode ?? dto.countryCode ?? 'NG').toUpperCase();
+    const marketProfile = await this.resolveMarketProfileByCode(tx, marketCode);
+    const supportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(marketProfile.supportedCurrenciesJson));
+    const baseCurrency = assertBaseCurrencyOnlyCurrency(
+      dto.baseCurrency ?? marketProfile.defaultCurrency,
+      marketProfile.defaultCurrency,
+    );
+
+    if (!supportedCurrencies.includes(baseCurrency)) {
+      throw new BadRequestException('Base currency must be one of the selected market supported currencies.');
+    }
+
+    return {
+      id: marketProfile.id,
+      code: marketProfile.code,
+      countryCode: dto.countryCode ?? marketProfile.countryCode,
+      baseCurrency,
+      timezone: marketProfile.defaultTimezone,
+      locale: marketProfile.defaultLocale,
+      taxLabel: marketProfile.taxLabel,
+      supportedCurrencies,
+      paymentProviders: this.normalizedProviderCodes(this.jsonStringArray(marketProfile.paymentProvidersJson)),
+      invoiceCompliance: this.jsonObject(marketProfile.invoiceComplianceJson),
+    };
+  }
+
+  private async resolveMarketProfileByCode(tx: Prisma.TransactionClient, marketCode: string) {
+    const marketProfile = await tx.marketProfile.findUnique({
+      where: { code: marketCode.toUpperCase() },
+    });
+
+    if (!marketProfile || !marketProfile.isActive) {
+      throw new NotFoundException('Active market profile not found.');
+    }
+
+    return marketProfile;
+  }
+
+  private async createMissingMarketSettings(context: TenantContext) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      include: { marketProfile: true },
+    });
+
+    if (!tenant) {
+      throw new NotFoundException('Tenant not found.');
+    }
+
+    const marketProfile =
+      tenant.marketProfile ?? (await this.prisma.marketProfile.findUnique({ where: { code: tenant.countryCode } }));
+
+    const settings = await this.prisma.tenantMarketSettings.create({
+      data: {
+        tenantId: tenant.id,
+        marketProfileId: marketProfile?.id,
+        countryCode: tenant.countryCode,
+        baseCurrency: tenant.baseCurrency,
+        timezone: marketProfile?.defaultTimezone ?? 'Africa/Lagos',
+        locale: marketProfile?.defaultLocale ?? 'en-NG',
+        taxLabel: marketProfile?.taxLabel,
+        supportedCurrenciesJson: [tenant.baseCurrency],
+        enabledPaymentProvidersJson: this.jsonStringArray(marketProfile?.paymentProvidersJson) ?? [],
+        invoiceComplianceJson: marketProfile?.invoiceComplianceJson ?? {},
+      },
+      include: { marketProfile: true },
+    });
+
+    return this.marketSettingsResponse(settings);
+  }
+
+  private marketSettingsResponse(settings: {
+    id: string;
+    tenantId: string;
+    marketProfileId: string | null;
+    countryCode: string;
+    baseCurrency: string;
+    timezone: string;
+    locale: string;
+    taxLabel: string | null;
+    supportedCurrenciesJson: Prisma.JsonValue;
+    enabledPaymentProvidersJson: Prisma.JsonValue;
+    invoiceComplianceJson: Prisma.JsonValue;
+    createdAt: Date;
+    updatedAt: Date;
+    marketProfile?: { code: string; name: string } | null;
+  }) {
+    return {
+      id: settings.id,
+      tenantId: settings.tenantId,
+      market: settings.marketProfile
+        ? {
+            id: settings.marketProfileId,
+            code: settings.marketProfile.code,
+            name: settings.marketProfile.name,
+          }
+        : null,
+      countryCode: settings.countryCode,
+      baseCurrency: settings.baseCurrency,
+      timezone: settings.timezone,
+      locale: settings.locale,
+      taxLabel: settings.taxLabel,
+      supportedCurrencies: this.jsonStringArray(settings.supportedCurrenciesJson) ?? [],
+      enabledPaymentProviders: this.jsonStringArray(settings.enabledPaymentProvidersJson) ?? [],
+      currencyPolicy: tenantCurrencyPolicy(settings.baseCurrency),
+      taxCompliancePolicy: taxCompliancePolicy(settings),
+      invoiceCompliance: settings.invoiceComplianceJson,
+      createdAt: settings.createdAt,
+      updatedAt: settings.updatedAt,
+    };
+  }
+
+  private jsonStringArray(value: Prisma.JsonValue | undefined): string[] | null {
+    if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      return null;
+    }
+
+    return value;
+  }
+
+  private jsonObject(value: Prisma.JsonValue | undefined): Prisma.InputJsonObject {
+    if (!value || Array.isArray(value) || typeof value !== 'object') {
+      return {};
+    }
+
+    return value;
+  }
+
+  private inputJsonObject(value: Record<string, unknown> | undefined): Prisma.InputJsonObject | undefined {
+    if (!value) {
+      return undefined;
+    }
+
+    return value as Prisma.InputJsonObject;
+  }
+
+  private normalizedCurrencyCodes(values: string[] | null): string[] {
+    const normalized = this.uniqueUppercase(values ?? []);
+
+    if (normalized.length === 0 || normalized.some((value) => !/^[A-Z]{3}$/.test(value))) {
+      throw new BadRequestException('Currency codes must be ISO-style three-letter codes.');
+    }
+
+    return normalized;
+  }
+
+  private normalizedProviderCodes(values: string[] | null): string[] {
+    return this.uniqueUppercase(values ?? []);
+  }
+
+  private uniqueUppercase(values: string[]) {
+    return Array.from(new Set(values.map((value) => value.trim().toUpperCase()).filter(Boolean)));
+  }
+
+  private assertAllowedSubset(values: string[], allowedValues: string[], message: string) {
+    const allowed = new Set(allowedValues);
+
+    if (values.some((value) => !allowed.has(value))) {
+      throw new BadRequestException(message);
+    }
   }
 
   async createBranch(context: TenantContext, dto: CreateBranchDto) {
