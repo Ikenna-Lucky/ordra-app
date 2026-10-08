@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { tenantCurrencyPolicy } from '../common/currency-policy';
+import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { PrismaService } from '../database/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { PasswordService } from './password.service';
@@ -170,6 +171,7 @@ export class AuthService {
                 taxLabel: true,
                 supportedCurrenciesJson: true,
                 enabledPaymentProvidersJson: true,
+                invoiceComplianceJson: true,
                 marketProfile: {
                   select: {
                     code: true,
@@ -301,6 +303,7 @@ export class AuthService {
                 session.tenant.marketSettings.enabledPaymentProvidersJson,
               ),
               currencyPolicy: tenantCurrencyPolicy(session.tenant.marketSettings.baseCurrency),
+              taxCompliancePolicy: taxCompliancePolicy(session.tenant.marketSettings),
             }
           : null,
       },

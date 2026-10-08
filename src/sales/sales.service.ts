@@ -1,5 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  assertInvoiceComplianceAllowsPosting,
+  initialInvoiceExternalValidationStatus,
+  taxCompliancePolicy,
+} from '../common/tax-compliance-policy';
+import {
   CreditNoteStatus,
   CustomerPaymentMethod,
   InvoiceStatus,
@@ -407,6 +412,11 @@ export class SalesService {
         if (invoice.grandTotalMinor <= 0 || invoice.outstandingMinor !== invoice.grandTotalMinor) {
           throw new BadRequestException('Invoice totals are not ready for posting.');
         }
+
+        assertInvoiceComplianceAllowsPosting(
+          await this.tenantTaxCompliancePolicy(context, tx),
+          invoice.externalValidationStatus,
+        );
 
         // Invoice status and its receivable journal must commit together to avoid orphan finance state.
         const journal = await this.finance.createPostedInvoiceJournal(context, invoice, tx);
@@ -1887,6 +1897,7 @@ export class SalesService {
         throw new BadRequestException('Invoice total must be greater than zero.');
       }
 
+      const compliancePolicy = await this.tenantTaxCompliancePolicy(context, tx);
       const invoice = await tx.invoice.create({
         data: {
           tenantId: context.tenantId,
@@ -1901,6 +1912,7 @@ export class SalesService {
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
           outstandingMinor: totals.grandTotalMinor,
+          externalValidationStatus: initialInvoiceExternalValidationStatus(compliancePolicy),
           lines: { create: invoiceLineDrafts },
         },
         include: {
@@ -1917,6 +1929,7 @@ export class SalesService {
         dispatchReference: dispatch.reference,
         salesOrderId: dispatch.salesOrderId,
         grandTotalMinor: invoice.grandTotalMinor,
+        externalValidationStatus: invoice.externalValidationStatus,
       });
 
       return invoice;
@@ -2434,6 +2447,28 @@ export class SalesService {
     });
 
     return tenant?.baseCurrency ?? 'NGN';
+  }
+
+  private async tenantTaxCompliancePolicy(context: TenantContext, tx: Prisma.TransactionClient) {
+    const settings = await tx.tenantMarketSettings.findUnique({
+      where: { tenantId: context.tenantId },
+      select: {
+        countryCode: true,
+        taxLabel: true,
+        invoiceComplianceJson: true,
+      },
+    });
+
+    if (settings) {
+      return taxCompliancePolicy(settings);
+    }
+
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { countryCode: true },
+    });
+
+    return taxCompliancePolicy({ countryCode: tenant?.countryCode ?? 'NG' });
   }
 
   private async tenantTransactionCurrency(

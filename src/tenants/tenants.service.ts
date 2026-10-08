@@ -7,6 +7,7 @@ import {
   assertBaseCurrencyOnlyCurrency,
   tenantCurrencyPolicy,
 } from '../common/currency-policy';
+import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
@@ -482,6 +483,7 @@ export class TenantsService {
       supportedCurrencies: this.jsonStringArray(settings.supportedCurrenciesJson) ?? [],
       enabledPaymentProviders: this.jsonStringArray(settings.enabledPaymentProvidersJson) ?? [],
       currencyPolicy: tenantCurrencyPolicy(settings.baseCurrency),
+      taxCompliancePolicy: taxCompliancePolicy(settings),
       invoiceCompliance: settings.invoiceComplianceJson,
       createdAt: settings.createdAt,
       updatedAt: settings.updatedAt,

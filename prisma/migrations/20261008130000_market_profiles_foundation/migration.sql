@@ -51,7 +51,7 @@ INSERT INTO "MarketProfile" (
         'VAT',
         '["NGN"]',
         '["PAYSTACK","STRIPE"]',
-        '{"requiresTaxIdentifier":false,"requiresEInvoicing":false}',
+        '{"requiresTaxIdentifier":false,"requiresCustomerTaxIdentifier":false,"requiresEInvoicing":false,"invoiceValidation":{"required":false,"mode":"NONE","provider":null}}',
         CURRENT_TIMESTAMP
     ),
     (
@@ -65,7 +65,7 @@ INSERT INTO "MarketProfile" (
         'Sales tax',
         '["USD"]',
         '["STRIPE"]',
-        '{"requiresTaxIdentifier":false,"requiresEInvoicing":false}',
+        '{"requiresTaxIdentifier":false,"requiresCustomerTaxIdentifier":false,"requiresEInvoicing":false,"invoiceValidation":{"required":false,"mode":"NONE","provider":null}}',
         CURRENT_TIMESTAMP
     ),
     (
@@ -79,7 +79,7 @@ INSERT INTO "MarketProfile" (
         'VAT',
         '["GBP"]',
         '["STRIPE"]',
-        '{"requiresTaxIdentifier":false,"requiresEInvoicing":false}',
+        '{"requiresTaxIdentifier":false,"requiresCustomerTaxIdentifier":false,"requiresEInvoicing":false,"invoiceValidation":{"required":false,"mode":"NONE","provider":null}}',
         CURRENT_TIMESTAMP
     ),
     (
@@ -93,7 +93,7 @@ INSERT INTO "MarketProfile" (
         'VAT',
         '["EUR"]',
         '["STRIPE"]',
-        '{"requiresTaxIdentifier":true,"requiresEInvoicing":false}',
+        '{"requiresTaxIdentifier":true,"requiresCustomerTaxIdentifier":true,"requiresEInvoicing":false,"invoiceValidation":{"required":false,"mode":"NONE","provider":null}}',
         CURRENT_TIMESTAMP
     );
 

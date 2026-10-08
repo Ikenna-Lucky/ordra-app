@@ -26,7 +26,9 @@ export const MARKET_PROFILES: MarketProfileSeed[] = [
     paymentProvidersJson: ['PAYSTACK', 'STRIPE'],
     invoiceComplianceJson: {
       requiresTaxIdentifier: false,
+      requiresCustomerTaxIdentifier: false,
       requiresEInvoicing: false,
+      invoiceValidation: { required: false, mode: 'NONE', provider: null },
     },
   },
   {
@@ -41,7 +43,9 @@ export const MARKET_PROFILES: MarketProfileSeed[] = [
     paymentProvidersJson: ['STRIPE'],
     invoiceComplianceJson: {
       requiresTaxIdentifier: false,
+      requiresCustomerTaxIdentifier: false,
       requiresEInvoicing: false,
+      invoiceValidation: { required: false, mode: 'NONE', provider: null },
     },
   },
   {
@@ -56,7 +60,9 @@ export const MARKET_PROFILES: MarketProfileSeed[] = [
     paymentProvidersJson: ['STRIPE'],
     invoiceComplianceJson: {
       requiresTaxIdentifier: false,
+      requiresCustomerTaxIdentifier: false,
       requiresEInvoicing: false,
+      invoiceValidation: { required: false, mode: 'NONE', provider: null },
     },
   },
   {
@@ -71,7 +77,9 @@ export const MARKET_PROFILES: MarketProfileSeed[] = [
     paymentProvidersJson: ['STRIPE'],
     invoiceComplianceJson: {
       requiresTaxIdentifier: true,
+      requiresCustomerTaxIdentifier: true,
       requiresEInvoicing: false,
+      invoiceValidation: { required: false, mode: 'NONE', provider: null },
     },
   },
 ];
