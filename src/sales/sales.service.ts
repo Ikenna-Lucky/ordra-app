@@ -1221,6 +1221,7 @@ export class SalesService {
 
       const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
       const totals = this.calculateTotals(lineDrafts);
+      const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context, tx));
 
       const order = await tx.salesOrder.create({
         data: {
@@ -1231,7 +1232,7 @@ export class SalesService {
           warehouseId: dto.warehouseId,
           orderDate,
           dueDate,
-          currencyCode: dto.currencyCode ?? 'NGN',
+          currencyCode,
           subtotalMinor: totals.subtotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
@@ -2421,6 +2422,15 @@ export class SalesService {
     if (!taxCode) {
       throw new NotFoundException('Tax code not found for this tenant.');
     }
+  }
+
+  private async tenantBaseCurrency(context: TenantContext, tx: Prisma.TransactionClient) {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { baseCurrency: true },
+    });
+
+    return tenant?.baseCurrency ?? 'NGN';
   }
 
   private assertDateOrder(orderDate: Date, dueDate?: Date) {

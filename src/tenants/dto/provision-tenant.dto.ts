@@ -23,6 +23,16 @@ export class ProvisionTenantDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^[A-Z]{2}$/)
+  countryCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{3}$/)
+  baseCurrency?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(80)
   branchName?: string;
 

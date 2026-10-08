@@ -10,7 +10,6 @@ import {
   MembershipStatus,
   PartnerType,
   PlatformInvoiceStatus,
-  PlatformPaymentProvider,
   Prisma,
   ProductType,
   PurchaseOrderStatus,
@@ -22,7 +21,7 @@ import {
 } from '@prisma/client';
 import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { PrismaService } from '../database/prisma.service';
-import { PaystackCheckoutService } from '../payment-gateways/paystack-checkout.service';
+import { PlatformCheckoutGatewayService } from '../payment-gateways/platform-checkout-gateway.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
@@ -34,7 +33,7 @@ import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
 export class OperationsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly paystackCheckout: PaystackCheckoutService,
+    private readonly checkoutGateway: PlatformCheckoutGatewayService,
   ) {}
 
   async getUsageSummary(context: TenantContext) {
@@ -307,16 +306,12 @@ export class OperationsService {
       throw new BadRequestException('Platform subscription invoice is cancelled.');
     }
 
-    if (
-      invoice.paymentProvider === PlatformPaymentProvider.PAYSTACK &&
-      invoice.paymentCheckoutUrl &&
-      invoice.providerAccessCode &&
-      invoice.providerReference
-    ) {
+    if (invoice.paymentProvider && invoice.paymentCheckoutUrl && invoice.providerAccessCode) {
       return {
+        provider: invoice.paymentProvider,
         authorizationUrl: invoice.paymentCheckoutUrl,
         accessCode: invoice.providerAccessCode,
-        reference: invoice.providerReference,
+        reference: invoice.providerReference ?? invoice.reference,
       };
     }
 
@@ -330,7 +325,7 @@ export class OperationsService {
       throw new BadRequestException('A billing contact email is required to start payment.');
     }
 
-    const checkout = await this.paystackCheckout.initializeCheckout({
+    const checkout = await this.checkoutGateway.initializeCheckout({
       email: payerEmail,
       amountMinor: invoice.amountMinor,
       currencyCode: invoice.currencyCode,
@@ -349,7 +344,7 @@ export class OperationsService {
       await tx.platformSubscriptionInvoice.update({
         where: { id: invoice.id },
         data: {
-          paymentProvider: PlatformPaymentProvider.PAYSTACK,
+          paymentProvider: checkout.provider,
           providerReference: checkout.reference,
           providerAccessCode: checkout.accessCode,
           paymentCheckoutUrl: checkout.authorizationUrl,
@@ -365,7 +360,7 @@ export class OperationsService {
           entityType: 'PlatformSubscriptionInvoice',
           entityId: invoice.id,
           metadata: {
-            provider: PlatformPaymentProvider.PAYSTACK,
+            provider: checkout.provider,
             reference: checkout.reference,
             amountMinor: invoice.amountMinor,
             currencyCode: invoice.currencyCode,
@@ -393,20 +388,21 @@ export class OperationsService {
       throw new BadRequestException('Platform subscription invoice is cancelled.');
     }
 
+    const provider = invoice.paymentProvider ?? this.checkoutGateway.currentProvider();
     const reference = invoice.providerReference ?? invoice.reference;
-    const verification = await this.paystackCheckout.verifyTransaction(reference);
+    const verification = await this.checkoutGateway.verifyTransaction(provider, reference);
 
     if (
       verification.reference !== reference ||
       verification.amountMinor !== invoice.amountMinor ||
       verification.currencyCode !== invoice.currencyCode
     ) {
-      throw new BadRequestException('Paystack verification does not match the invoice.');
+      throw new BadRequestException('Payment verification does not match the invoice.');
     }
 
-    if (verification.status !== 'success') {
+    if (verification.status !== 'success' && verification.status !== 'paid') {
       await this.recordPaymentVerificationAudit(context, invoice.id, {
-        provider: PlatformPaymentProvider.PAYSTACK,
+        provider: verification.provider,
         reference,
         status: verification.status,
         gatewayResponse: verification.gatewayResponse,
@@ -439,7 +435,7 @@ export class OperationsService {
         data: {
           status: PlatformInvoiceStatus.CONFIRMED_PAID,
           confirmedPaidAt: paidAt,
-          paymentProvider: PlatformPaymentProvider.PAYSTACK,
+          paymentProvider: verification.provider,
           providerReference: verification.reference,
           providerConfirmedAt: paidAt,
         },
@@ -455,7 +451,7 @@ export class OperationsService {
           entityType: 'PlatformSubscriptionInvoice',
           entityId: invoice.id,
           metadata: {
-            provider: PlatformPaymentProvider.PAYSTACK,
+            provider: verification.provider,
             reference: verification.reference,
             amountMinor: verification.amountMinor,
             currencyCode: verification.currencyCode,
@@ -466,12 +462,12 @@ export class OperationsService {
 
       await tx.platformAuditEvent.create({
         data: {
-          action: 'PLATFORM_SUBSCRIPTION_INVOICE_CONFIRMED_BY_PAYSTACK_VERIFY',
+          action: `PLATFORM_SUBSCRIPTION_INVOICE_CONFIRMED_BY_${verification.provider}_VERIFY`,
           entityType: 'PlatformSubscriptionInvoice',
           entityId: invoice.id,
           metadata: {
             tenantId: invoice.tenantId,
-            provider: PlatformPaymentProvider.PAYSTACK,
+            provider: verification.provider,
             reference: verification.reference,
             amountMinor: verification.amountMinor,
             currencyCode: verification.currencyCode,

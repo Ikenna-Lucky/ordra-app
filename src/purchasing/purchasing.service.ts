@@ -547,6 +547,7 @@ export class PurchasingService {
 
       const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
       const totals = this.calculateTotals(lineDrafts);
+      const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context, tx));
 
       const order = await tx.purchaseOrder.create({
         data: {
@@ -557,7 +558,7 @@ export class PurchasingService {
           warehouseId: dto.warehouseId,
           orderDate,
           expectedDate,
-          currencyCode: dto.currencyCode ?? 'NGN',
+          currencyCode,
           subtotalMinor: totals.subtotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
@@ -1463,6 +1464,15 @@ export class PurchasingService {
     if (!taxCode) {
       throw new NotFoundException('Tax code not found for this tenant.');
     }
+  }
+
+  private async tenantBaseCurrency(context: TenantContext, tx: Prisma.TransactionClient) {
+    const tenant = await tx.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { baseCurrency: true },
+    });
+
+    return tenant?.baseCurrency ?? 'NGN';
   }
 
   private prorateMinorAmount(amountMinor: number, quantity: Prisma.Decimal, totalQuantity: Prisma.Decimal) {

@@ -236,6 +236,7 @@ enum PlatformInvoiceStatus {
 
 enum PlatformPaymentProvider {
   PAYSTACK
+  STRIPE
 }
 
 enum SupportAccessGrantStatus {

@@ -33,8 +33,8 @@ export class TenantsService {
         data: {
           name: dto.tenantName,
           slug: dto.tenantSlug,
-          countryCode: 'NG',
-          baseCurrency: 'NGN',
+          countryCode: dto.countryCode ?? 'NG',
+          baseCurrency: dto.baseCurrency ?? 'NGN',
         },
       });
 

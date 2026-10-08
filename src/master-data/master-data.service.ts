@@ -90,6 +90,7 @@ export class MasterDataService {
     }
 
     await this.assertUnit(context, dto.baseUnitId);
+    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
 
     const product = await this.prisma.product.create({
       data: {
@@ -100,7 +101,7 @@ export class MasterDataService {
         baseUnitId: dto.baseUnitId,
         productType: dto.productType ?? 'STOCKED',
         sellingPriceMinor: dto.sellingPriceMinor,
-        currencyCode: dto.currencyCode ?? 'NGN',
+        currencyCode,
         reorderLevel: dto.reorderLevel ?? 0,
       },
       include: {
@@ -223,13 +224,15 @@ export class MasterDataService {
       await this.assertChartAccount(context, dto.ledgerAccountId);
     }
 
+    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+
     const bankAccount = await this.prisma.bankAccount.create({
       data: {
         tenantId: context.tenantId,
         name: dto.name,
         bankName: dto.bankName,
         accountNumberMasked: dto.accountNumberMasked,
-        currencyCode: dto.currencyCode ?? 'NGN',
+        currencyCode,
         ledgerAccountId: dto.ledgerAccountId,
       },
     });
@@ -253,12 +256,14 @@ export class MasterDataService {
   }
 
   async createPriceList(context: TenantContext, dto: CreatePriceListDto) {
+    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+
     const priceList = await this.prisma.priceList.create({
       data: {
         tenantId: context.tenantId,
         name: dto.name,
         code: dto.code.toUpperCase(),
-        currencyCode: dto.currencyCode ?? 'NGN',
+        currencyCode,
         isDefault: dto.isDefault ?? false,
       },
     });
@@ -329,6 +334,8 @@ export class MasterDataService {
     partnerType: PartnerType,
     dto: CreatePartnerDto,
   ) {
+    const currencyCode = dto.currencyCode ?? (await this.tenantBaseCurrency(context));
+
     const partner = await this.prisma.partner.create({
       data: {
         tenantId: context.tenantId,
@@ -341,8 +348,8 @@ export class MasterDataService {
         addressLine1: dto.addressLine1,
         city: dto.city,
         state: dto.state,
-        countryCode: dto.countryCode ?? 'NG',
-        currencyCode: dto.currencyCode ?? 'NGN',
+        countryCode: dto.countryCode ?? (await this.tenantCountryCode(context)),
+        currencyCode,
         paymentTermsDays: dto.paymentTermsDays ?? 0,
       },
     });
@@ -405,5 +412,23 @@ export class MasterDataService {
     if (!priceList) {
       throw new NotFoundException('Price list not found for this tenant.');
     }
+  }
+
+  private async tenantBaseCurrency(context: TenantContext) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { baseCurrency: true },
+    });
+
+    return tenant?.baseCurrency ?? 'NGN';
+  }
+
+  private async tenantCountryCode(context: TenantContext) {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { countryCode: true },
+    });
+
+    return tenant?.countryCode ?? 'NG';
   }
 }
