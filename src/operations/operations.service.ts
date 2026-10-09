@@ -287,6 +287,23 @@ export class OperationsService {
             id: true,
             name: true,
             slug: true,
+            marketProfile: {
+              select: {
+                code: true,
+                paymentProvidersJson: true,
+              },
+            },
+            marketSettings: {
+              select: {
+                enabledPaymentProvidersJson: true,
+                marketProfile: {
+                  select: {
+                    code: true,
+                    paymentProvidersJson: true,
+                  },
+                },
+              },
+            },
             memberships: {
               where: {
                 id: context.membershipId,
@@ -337,6 +354,15 @@ export class OperationsService {
       amountMinor: invoice.amountMinor,
       currencyCode: invoice.currencyCode,
       reference: invoice.reference,
+      marketCode:
+        invoice.tenant.marketSettings?.marketProfile?.code ??
+        invoice.tenant.marketProfile?.code ??
+        null,
+      enabledPaymentProviders:
+        this.jsonStringArray(invoice.tenant.marketSettings?.enabledPaymentProvidersJson) ??
+        this.jsonStringArray(invoice.tenant.marketSettings?.marketProfile?.paymentProvidersJson) ??
+        this.jsonStringArray(invoice.tenant.marketProfile?.paymentProvidersJson) ??
+        [],
       metadata: {
         tenantId: invoice.tenantId,
         tenantSlug: invoice.tenant.slug,
@@ -807,6 +833,14 @@ export class OperationsService {
         subscription.tenant.marketProfile ??
         null,
     };
+  }
+
+  private jsonStringArray(value: Prisma.JsonValue | undefined) {
+    if (!Array.isArray(value)) {
+      return null;
+    }
+
+    return value.filter((item): item is string => typeof item === 'string');
   }
 
   private exportJobInclude(): Prisma.ExportJobInclude {

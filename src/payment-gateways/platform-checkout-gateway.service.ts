@@ -20,7 +20,7 @@ export class PlatformCheckoutGatewayService {
   async initializeCheckout(
     input: InitializePlatformCheckoutInput,
   ): Promise<PlatformCheckoutInitialization> {
-    const provider = this.currentProvider();
+    const provider = this.resolveProvider(input);
 
     if (provider === PlatformPaymentProvider.PAYSTACK) {
       return {
@@ -72,5 +72,80 @@ export class PlatformCheckoutGatewayService {
     }
 
     throw new UnauthorizedException('Payment checkout is not enabled.');
+  }
+
+  resolveProvider(input: Pick<InitializePlatformCheckoutInput, 'currencyCode' | 'enabledPaymentProviders'>) {
+    const configuredProvider = this.configuredProvider();
+    const enabledProviders = this.enabledProviders(input.enabledPaymentProviders);
+
+    if (configuredProvider) {
+      if (enabledProviders.size > 0 && !enabledProviders.has(configuredProvider)) {
+        throw new UnauthorizedException('Configured payment provider is not enabled for this market.');
+      }
+
+      return configuredProvider;
+    }
+
+    if (enabledProviders.size > 0) {
+      return this.preferredProvider(input.currencyCode, enabledProviders);
+    }
+
+    return this.preferredProvider(input.currencyCode, new Set(Object.values(PlatformPaymentProvider)));
+  }
+
+  private configuredProvider() {
+    const provider = this.config.get<string>('PAYMENT_GATEWAY_PROVIDER');
+
+    if (provider === 'paystack') {
+      return PlatformPaymentProvider.PAYSTACK;
+    }
+
+    if (provider === 'stripe') {
+      return PlatformPaymentProvider.STRIPE;
+    }
+
+    if (provider === 'auto') {
+      return null;
+    }
+
+    if (!provider || provider === 'disabled') {
+      throw new UnauthorizedException('Payment checkout is not enabled.');
+    }
+
+    throw new UnauthorizedException('Payment provider is not supported.');
+  }
+
+  private preferredProvider(currencyCode: string, enabledProviders: Set<PlatformPaymentProvider>) {
+    const currency = currencyCode.trim().toUpperCase();
+
+    if (currency === 'NGN' && enabledProviders.has(PlatformPaymentProvider.PAYSTACK)) {
+      return PlatformPaymentProvider.PAYSTACK;
+    }
+
+    if (enabledProviders.has(PlatformPaymentProvider.STRIPE)) {
+      return PlatformPaymentProvider.STRIPE;
+    }
+
+    if (enabledProviders.has(PlatformPaymentProvider.PAYSTACK)) {
+      return PlatformPaymentProvider.PAYSTACK;
+    }
+
+    throw new UnauthorizedException('No payment provider is available for this market.');
+  }
+
+  private enabledProviders(providers: string[] | undefined) {
+    const enabled = new Set<PlatformPaymentProvider>();
+
+    for (const provider of providers ?? []) {
+      if (provider === PlatformPaymentProvider.PAYSTACK) {
+        enabled.add(PlatformPaymentProvider.PAYSTACK);
+      }
+
+      if (provider === PlatformPaymentProvider.STRIPE) {
+        enabled.add(PlatformPaymentProvider.STRIPE);
+      }
+    }
+
+    return enabled;
   }
 }

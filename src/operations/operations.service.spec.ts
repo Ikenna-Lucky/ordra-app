@@ -538,6 +538,23 @@ describe('OperationsService', () => {
             id: true,
             name: true,
             slug: true,
+            marketProfile: {
+              select: {
+                code: true,
+                paymentProvidersJson: true,
+              },
+            },
+            marketSettings: {
+              select: {
+                enabledPaymentProvidersJson: true,
+                marketProfile: {
+                  select: {
+                    code: true,
+                    paymentProvidersJson: true,
+                  },
+                },
+              },
+            },
             memberships: {
               where: {
                 id: 'membership_1',
@@ -556,6 +573,11 @@ describe('OperationsService', () => {
       amountMinor: 2500000,
       currencyCode: 'NGN',
       reference: 'ORDRA-INV-001',
+      marketCode: 'NG',
+      enabledPaymentProviders: [
+        PlatformPaymentProvider.PAYSTACK,
+        PlatformPaymentProvider.STRIPE,
+      ],
       metadata: {
         tenantId: 'tenant_1',
         tenantSlug: 'tenant-one',
@@ -850,6 +872,14 @@ function platformInvoiceFixture(overrides: Record<string, unknown> = {}) {
       id: 'tenant_1',
       name: 'Tenant One',
       slug: 'tenant-one',
+      marketProfile: {
+        code: 'NG',
+        paymentProvidersJson: [
+          PlatformPaymentProvider.PAYSTACK,
+          PlatformPaymentProvider.STRIPE,
+        ],
+      },
+      marketSettings: null,
       memberships: [
         {
           user: {

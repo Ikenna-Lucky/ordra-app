@@ -5,6 +5,8 @@ export type InitializePlatformCheckoutInput = {
   amountMinor: number;
   currencyCode: string;
   reference: string;
+  marketCode?: string | null;
+  enabledPaymentProviders?: string[];
   metadata: Record<string, unknown>;
 };
 

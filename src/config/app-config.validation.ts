@@ -13,7 +13,7 @@ const appConfigSchema = z
     STORAGE_ACCESS_KEY_ID: z.string().min(1).optional(),
     STORAGE_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     STORAGE_PUBLIC_BASE_URL: z.string().url().optional(),
-    PAYMENT_GATEWAY_PROVIDER: z.enum(['disabled', 'paystack', 'stripe']).default('disabled'),
+    PAYMENT_GATEWAY_PROVIDER: z.enum(['disabled', 'auto', 'paystack', 'stripe']).default('disabled'),
     PAYSTACK_SECRET_KEY: z.string().min(1).optional(),
     PAYSTACK_CALLBACK_URL: z.string().url().optional(),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
@@ -52,7 +52,10 @@ const appConfigSchema = z
       });
     }
 
-    if (config.PAYMENT_GATEWAY_PROVIDER === 'stripe') {
+    if (
+      config.PAYMENT_GATEWAY_PROVIDER === 'stripe' ||
+      config.PAYMENT_GATEWAY_PROVIDER === 'auto'
+    ) {
       for (const key of [
         'STRIPE_SECRET_KEY',
         'STRIPE_WEBHOOK_SECRET',
@@ -63,7 +66,7 @@ const appConfigSchema = z
           context.addIssue({
             code: 'custom',
             path: [key],
-            message: `${key} is required when PAYMENT_GATEWAY_PROVIDER=stripe.`,
+            message: `${key} is required when PAYMENT_GATEWAY_PROVIDER is stripe or auto.`,
           });
         }
       }
