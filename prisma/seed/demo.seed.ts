@@ -1,6 +1,7 @@
 import {
   MembershipStatus,
   PartnerType,
+  Prisma,
   PlatformPlanStatus,
   PrismaClient,
   ProductType,
@@ -115,8 +116,8 @@ async function main() {
         locale: nigeriaMarket.defaultLocale,
         taxLabel: nigeriaMarket.taxLabel,
         supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
       create: {
         tenantId: tenant.id,
@@ -127,8 +128,8 @@ async function main() {
         locale: nigeriaMarket.defaultLocale,
         taxLabel: nigeriaMarket.taxLabel,
         supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
     });
 
