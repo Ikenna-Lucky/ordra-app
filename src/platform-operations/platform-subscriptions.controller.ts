@@ -60,4 +60,17 @@ export class PlatformSubscriptionsController {
   ) {
     return this.subscriptions.changeSubscriptionStatus(request.platformAuth!, tenantId, dto);
   }
+
+  @Post('tenants/:tenantId/current/invoice')
+  @RequirePlatformRole(
+    PlatformOperatorRole.OWNER,
+    PlatformOperatorRole.ADMIN,
+    PlatformOperatorRole.BILLING,
+  )
+  issueCurrentInvoice(
+    @Req() request: PlatformAuthenticatedRequest,
+    @Param('tenantId') tenantId: string,
+  ) {
+    return this.subscriptions.issueCurrentInvoice(request.platformAuth!, tenantId);
+  }
 }

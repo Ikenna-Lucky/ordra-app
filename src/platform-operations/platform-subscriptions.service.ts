@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   PlatformOperatorRole,
+  PlatformInvoiceStatus,
   PlatformPlanStatus,
   Prisma,
   TenantSubscriptionStatus,
@@ -146,6 +147,74 @@ export class PlatformSubscriptionsService {
     });
   }
 
+  async issueCurrentInvoice(context: PlatformAuthenticatedContext, tenantId: string) {
+    const subscription = await this.findCurrentSubscription(tenantId);
+
+    if (!subscription) {
+      throw new NotFoundException('Tenant subscription not found.');
+    }
+
+    if (
+      subscription.status === TenantSubscriptionStatus.CANCELLED ||
+      subscription.status === TenantSubscriptionStatus.READ_ONLY
+    ) {
+      throw new BadRequestException('Subscription status does not allow invoice generation.');
+    }
+
+    const effectivePrice = this.effectivePrice(subscription);
+    const reference = this.invoiceReference(subscription);
+
+    return this.prisma.$transaction(async (tx) => {
+      const existingInvoice = await tx.platformSubscriptionInvoice.findUnique({
+        where: {
+          tenantId_reference: {
+            tenantId,
+            reference,
+          },
+        },
+      });
+
+      if (existingInvoice) {
+        return existingInvoice;
+      }
+
+      const invoice = await tx.platformSubscriptionInvoice.create({
+        data: {
+          tenantId,
+          reference,
+          amountMinor: effectivePrice.priceMinor,
+          currencyCode: effectivePrice.currencyCode,
+          status: PlatformInvoiceStatus.ISSUED,
+          dueDate: subscription.currentPeriodEnd,
+        },
+      });
+
+      await tx.platformAuditEvent.create({
+        data: {
+          operatorId: context.platformOperatorId,
+          action: 'TENANT_SUBSCRIPTION_INVOICE_ISSUED',
+          entityType: 'PlatformSubscriptionInvoice',
+          entityId: invoice.id,
+          metadata: {
+            tenantId,
+            subscriptionId: subscription.id,
+            platformPlanCode: subscription.platformPlan.code,
+            reference,
+            amountMinor: invoice.amountMinor,
+            currencyCode: invoice.currencyCode,
+            periodStart: subscription.currentPeriodStart.toISOString(),
+            periodEnd: subscription.currentPeriodEnd.toISOString(),
+            priceSource: effectivePrice.source,
+            marketCode: effectivePrice.market?.code ?? null,
+            operatorRole: context.role,
+          },
+        },
+      });
+
+      return invoice;
+    });
+  }
+
   private findCurrentSubscription(tenantId: string) {
     return this.prisma.tenantSubscription.findFirst({
       where: { tenantId },
@@ -193,15 +262,37 @@ export class PlatformSubscriptionsService {
   >(subscription: T) {
     return {
       ...subscription,
-      effectivePrice: effectivePlanPrice(subscription.platformPlan, {
-        baseCurrency:
-          subscription.tenant.marketSettings?.baseCurrency ?? subscription.tenant.baseCurrency,
-        marketProfile:
-          subscription.tenant.marketSettings?.marketProfile ??
-          subscription.tenant.marketProfile ??
-          null,
-      }),
+      effectivePrice: this.effectivePrice(subscription),
     };
+  }
+
+  private effectivePrice(subscription: {
+    tenant: {
+      baseCurrency: string;
+      marketProfile?: { code: string; name: string } | null;
+      marketSettings?: {
+        baseCurrency: string;
+        marketProfile?: { code: string; name: string } | null;
+      } | null;
+    };
+    platformPlan: Parameters<typeof effectivePlanPrice>[0];
+  }) {
+    return effectivePlanPrice(subscription.platformPlan, {
+      baseCurrency:
+        subscription.tenant.marketSettings?.baseCurrency ?? subscription.tenant.baseCurrency,
+      marketProfile:
+        subscription.tenant.marketSettings?.marketProfile ??
+        subscription.tenant.marketProfile ??
+        null,
+    });
+  }
+
+  private invoiceReference(subscription: { currentPeriodStart: Date; currentPeriodEnd: Date }) {
+    return `ORDRA-SUB-${this.dateKey(subscription.currentPeriodStart)}-${this.dateKey(subscription.currentPeriodEnd)}`;
+  }
+
+  private dateKey(date: Date) {
+    return date.toISOString().slice(0, 10).replaceAll('-', '');
   }
 
   private requiredReason(rawReason: string) {
