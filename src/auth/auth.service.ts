@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { tenantCurrencyPolicy } from '../common/currency-policy';
+import { effectivePlanPrice } from '../common/platform-billing-pricing';
 import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { PrismaService } from '../database/prisma.service';
 import { LoginDto } from './dto/login.dto';
@@ -162,6 +163,12 @@ export class AuthService {
             status: true,
             countryCode: true,
             baseCurrency: true,
+            marketProfile: {
+              select: {
+                code: true,
+                name: true,
+              },
+            },
             marketSettings: {
               select: {
                 countryCode: true,
@@ -196,6 +203,20 @@ export class AuthService {
                     name: true,
                     priceMinor: true,
                     currencyCode: true,
+                    marketPrices: {
+                      where: { isActive: true },
+                      select: {
+                        priceMinor: true,
+                        currencyCode: true,
+                        isActive: true,
+                        marketProfile: {
+                          select: {
+                            code: true,
+                            name: true,
+                          },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -328,6 +349,14 @@ export class AuthService {
             currentPeriodEnd: subscription.currentPeriodEnd,
             graceUntil: subscription.graceUntil,
             plan: subscription.platformPlan,
+            effectivePrice: effectivePlanPrice(subscription.platformPlan, {
+              baseCurrency:
+                session.tenant.marketSettings?.baseCurrency ?? session.tenant.baseCurrency,
+              marketProfile:
+                session.tenant.marketSettings?.marketProfile ??
+                session.tenant.marketProfile ??
+                null,
+            }),
           }
         : null,
       platform: {

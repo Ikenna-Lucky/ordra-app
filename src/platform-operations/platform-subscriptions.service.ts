@@ -5,6 +5,7 @@ import {
   Prisma,
   TenantSubscriptionStatus,
 } from '@prisma/client';
+import { effectivePlanPrice } from '../common/platform-billing-pricing';
 import { PrismaService } from '../database/prisma.service';
 import { PlatformAuthenticatedContext } from '../platform-auth/platform-auth.types';
 import { ChangeSubscriptionPlanDto } from './dto/change-subscription-plan.dto';
@@ -15,11 +16,15 @@ export class PlatformSubscriptionsService {
   constructor(private readonly prisma: PrismaService) {}
 
   listSubscriptions() {
-    return this.prisma.tenantSubscription.findMany({
-      include: this.subscriptionInclude(),
-      orderBy: [{ currentPeriodEnd: 'asc' }, { createdAt: 'desc' }],
-      take: 100,
-    });
+    return this.prisma.tenantSubscription
+      .findMany({
+        include: this.subscriptionInclude(),
+        orderBy: [{ currentPeriodEnd: 'asc' }, { createdAt: 'desc' }],
+        take: 100,
+      })
+      .then((subscriptions) =>
+        subscriptions.map((subscription) => this.withEffectivePrice(subscription)),
+      );
   }
 
   async getTenantSubscription(tenantId: string) {
@@ -29,7 +34,7 @@ export class PlatformSubscriptionsService {
       throw new NotFoundException('Tenant subscription not found.');
     }
 
-    return subscription;
+    return this.withEffectivePrice(subscription);
   }
 
   async changeTenantPlan(
@@ -86,7 +91,7 @@ export class PlatformSubscriptionsService {
         },
       });
 
-      return updatedSubscription;
+      return this.withEffectivePrice(updatedSubscription);
     });
   }
 
@@ -137,7 +142,7 @@ export class PlatformSubscriptionsService {
         },
       });
 
-      return updatedSubscription;
+      return this.withEffectivePrice(updatedSubscription);
     });
   }
 
@@ -151,8 +156,51 @@ export class PlatformSubscriptionsService {
 
   private subscriptionInclude(): Prisma.TenantSubscriptionInclude {
     return {
-      tenant: { select: { id: true, name: true, slug: true, status: true } },
-      platformPlan: true,
+      tenant: {
+        include: {
+          marketProfile: { select: { code: true, name: true } },
+          marketSettings: {
+            select: {
+              baseCurrency: true,
+              marketProfile: { select: { code: true, name: true } },
+            },
+          },
+        },
+      },
+      platformPlan: {
+        include: {
+          marketPrices: {
+            where: { isActive: true },
+            include: { marketProfile: { select: { code: true, name: true } } },
+          },
+        },
+      },
+    };
+  }
+
+  private withEffectivePrice<
+    T extends {
+      tenant: {
+        baseCurrency: string;
+        marketProfile?: { code: string; name: string } | null;
+        marketSettings?: {
+          baseCurrency: string;
+          marketProfile?: { code: string; name: string } | null;
+        } | null;
+      };
+      platformPlan: Parameters<typeof effectivePlanPrice>[0];
+    },
+  >(subscription: T) {
+    return {
+      ...subscription,
+      effectivePrice: effectivePlanPrice(subscription.platformPlan, {
+        baseCurrency:
+          subscription.tenant.marketSettings?.baseCurrency ?? subscription.tenant.baseCurrency,
+        marketProfile:
+          subscription.tenant.marketSettings?.marketProfile ??
+          subscription.tenant.marketProfile ??
+          null,
+      }),
     };
   }
 

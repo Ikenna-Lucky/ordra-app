@@ -67,6 +67,27 @@ async function main() {
       },
     });
 
+    await tx.platformPlanMarketPrice.upsert({
+      where: {
+        platformPlanId_marketProfileId: {
+          platformPlanId: plan.id,
+          marketProfileId: nigeriaMarket.id,
+        },
+      },
+      update: {
+        priceMinor: 0,
+        currencyCode: 'NGN',
+        isActive: true,
+      },
+      create: {
+        platformPlanId: plan.id,
+        marketProfileId: nigeriaMarket.id,
+        priceMinor: 0,
+        currencyCode: 'NGN',
+        isActive: true,
+      },
+    });
+
     const tenant = await tx.tenant.upsert({
       where: { slug: DEMO_TENANT_SLUG },
       update: {

@@ -33,6 +33,9 @@ describe('PlatformSubscriptionsService', () => {
       code: 'GROWTH',
       name: 'Growth',
       status: PlatformPlanStatus.ACTIVE,
+      priceMinor: 3500000,
+      currencyCode: 'NGN',
+      marketPrices: [],
     };
     const updatedSubscription = subscriptionFixture({
       platformPlanId: 'plan_growth',
@@ -60,7 +63,7 @@ describe('PlatformSubscriptionsService', () => {
         planCode: ' GROWTH ',
         reason: ' Customer upgraded after usage review ',
       }),
-    ).resolves.toBe(updatedSubscription);
+    ).resolves.toEqual(withEffectivePrice(updatedSubscription));
 
     expect(tx.platformPlan.findUnique).toHaveBeenCalledWith({ where: { code: 'GROWTH' } });
     expect(tx.tenantSubscription.update).toHaveBeenCalledWith({
@@ -108,7 +111,7 @@ describe('PlatformSubscriptionsService', () => {
         graceUntil: '2099-01-01T00:00:00.000Z',
         reason: 'Invoice overdue',
       }),
-    ).resolves.toBe(updatedSubscription);
+    ).resolves.toEqual(withEffectivePrice(updatedSubscription));
 
     expect(tx.tenantSubscription.update).toHaveBeenCalledWith({
       where: { id: 'subscription_1' },
@@ -223,8 +226,25 @@ describe('PlatformSubscriptionsService', () => {
 });
 
 const subscriptionInclude = {
-  tenant: { select: { id: true, name: true, slug: true, status: true } },
-  platformPlan: true,
+  tenant: {
+    include: {
+      marketProfile: { select: { code: true, name: true } },
+      marketSettings: {
+        select: {
+          baseCurrency: true,
+          marketProfile: { select: { code: true, name: true } },
+        },
+      },
+    },
+  },
+  platformPlan: {
+    include: {
+      marketPrices: {
+        where: { isActive: true },
+        include: { marketProfile: { select: { code: true, name: true } } },
+      },
+    },
+  },
 };
 
 function platformContext(
@@ -256,14 +276,32 @@ function subscriptionFixture(overrides: Partial<SubscriptionFixture> = {}): Subs
       name: 'Acme Stores',
       slug: 'acme',
       status: TenantStatus.ACTIVE,
+      baseCurrency: 'NGN',
+      marketProfile: { code: 'NG', name: 'Nigeria' },
+      marketSettings: null,
     },
     platformPlan: {
       id: 'plan_starter',
       code: 'STARTER',
       name: 'Starter',
       status: PlatformPlanStatus.ACTIVE,
+      priceMinor: 1500000,
+      currencyCode: 'NGN',
+      marketPrices: [],
     },
     ...overrides,
+  };
+}
+
+function withEffectivePrice(subscription: SubscriptionFixture) {
+  return {
+    ...subscription,
+    effectivePrice: {
+      priceMinor: subscription.platformPlan.priceMinor,
+      currencyCode: subscription.platformPlan.currencyCode,
+      market: { code: 'NG', name: 'Nigeria' },
+      source: 'PLAN_DEFAULT',
+    },
   };
 }
 
@@ -282,11 +320,25 @@ type SubscriptionFixture = {
     name: string;
     slug: string;
     status: TenantStatus;
+    baseCurrency: string;
+    marketProfile: { code: string; name: string } | null;
+    marketSettings: {
+      baseCurrency: string;
+      marketProfile?: { code: string; name: string } | null;
+    } | null;
   };
   platformPlan: {
     id: string;
     code: string;
     name: string;
     status: PlatformPlanStatus;
+    priceMinor: number;
+    currencyCode: string;
+    marketPrices: Array<{
+      priceMinor: number;
+      currencyCode: string;
+      isActive: boolean;
+      marketProfile: { code: string; name: string };
+    }>;
   };
 };
