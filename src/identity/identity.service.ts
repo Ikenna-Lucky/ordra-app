@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -15,12 +15,7 @@ export class IdentityService {
   async listMembers(context: TenantContext) {
     return this.prisma.membership.findMany({
       where: { tenantId: context.tenantId },
-      include: {
-        user: true,
-        roles: { include: { role: true } },
-        branchScopes: { include: { branch: true } },
-        warehouseScopes: { include: { warehouse: true } },
-      },
+      include: memberInclude,
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -54,10 +49,7 @@ export class IdentityService {
             create: (dto.warehouseIds ?? []).map((warehouseId) => ({ warehouseId })),
           },
         },
-        include: {
-          user: true,
-          roles: { include: { role: true } },
-        },
+        include: memberInclude,
       });
 
       await tx.auditEvent.create({
@@ -84,11 +76,37 @@ export class IdentityService {
         tenantId: context.tenantId,
       },
       data: { status: 'ACTIVE' },
-      include: { user: true },
+      include: memberInclude,
     });
 
     await this.audit.record(context, {
       action: 'MEMBER_ACTIVATED',
+      entityType: 'Membership',
+      entityId: membership.id,
+      metadata: { email: membership.user.email },
+    });
+
+    return membership;
+  }
+
+  async disableMember(context: TenantContext, membershipId: string) {
+    if (membershipId === context.membershipId) {
+      throw new BadRequestException('You cannot disable your own membership.');
+    }
+
+    await this.assertMembership(context, membershipId);
+
+    const membership = await this.prisma.membership.update({
+      where: {
+        id: membershipId,
+        tenantId: context.tenantId,
+      },
+      data: { status: 'DISABLED' },
+      include: memberInclude,
+    });
+
+    await this.audit.record(context, {
+      action: 'MEMBER_DISABLED',
       entityType: 'Membership',
       entityId: membership.id,
       metadata: { email: membership.user.email },
@@ -189,3 +207,10 @@ export class IdentityService {
     }
   }
 }
+
+const memberInclude = {
+  user: true,
+  roles: { include: { role: true } },
+  branchScopes: { include: { branch: true } },
+  warehouseScopes: { include: { warehouse: true } },
+} as const;
