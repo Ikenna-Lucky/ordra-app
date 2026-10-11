@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -12,6 +12,7 @@ import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import { MasterDataService } from './master-data.service';
 
 @UseGuards(AccessGuard)
@@ -53,6 +54,22 @@ export class MasterDataController {
   @RequirePermission('master_data.manage')
   createProduct(@Req() request: Request, @Body() dto: CreateProductDto) {
     return this.masterData.createProduct(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('products/:productId')
+  @RequirePermission('master_data.manage')
+  updateProduct(
+    @Req() request: Request,
+    @Param('productId') productId: string,
+    @Body() dto: UpdateProductDto,
+  ) {
+    return this.masterData.updateProduct(tenantContextFromRequest(request), productId, dto);
+  }
+
+  @Patch('products/:productId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateProduct(@Req() request: Request, @Param('productId') productId: string) {
+    return this.masterData.deactivateProduct(tenantContextFromRequest(request), productId);
   }
 
   @Get('customers')

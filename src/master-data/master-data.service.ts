@@ -13,6 +13,7 @@ import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 
 @Injectable()
 export class MasterDataService {
@@ -116,6 +117,71 @@ export class MasterDataService {
       entityType: 'Product',
       entityId: product.id,
       metadata: { sku: product.sku, name: product.name, productType: product.productType },
+    });
+
+    return product;
+  }
+
+  async updateProduct(context: TenantContext, productId: string, dto: UpdateProductDto) {
+    await this.assertProductBelongsToTenant(context, productId);
+
+    if (dto.categoryId) {
+      await this.assertCategory(context, dto.categoryId);
+    }
+
+    if (dto.baseUnitId) {
+      await this.assertUnit(context, dto.baseUnitId);
+    }
+
+    const currencyCode = dto.currencyCode
+      ? await this.tenantTransactionCurrency(context, dto.currencyCode)
+      : undefined;
+
+    const product = await this.prisma.product.update({
+      where: { id: productId },
+      data: {
+        sku: dto.sku?.toUpperCase(),
+        name: dto.name,
+        categoryId: dto.categoryId,
+        baseUnitId: dto.baseUnitId,
+        productType: dto.productType,
+        sellingPriceMinor: dto.sellingPriceMinor,
+        currencyCode,
+        reorderLevel: dto.reorderLevel,
+      },
+      include: {
+        category: true,
+        baseUnit: true,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'PRODUCT_UPDATED',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: { sku: product.sku, name: product.name, productType: product.productType },
+    });
+
+    return product;
+  }
+
+  async deactivateProduct(context: TenantContext, productId: string) {
+    await this.assertProductBelongsToTenant(context, productId);
+
+    const product = await this.prisma.product.update({
+      where: { id: productId },
+      data: { isActive: false },
+      include: {
+        category: true,
+        baseUnit: true,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'PRODUCT_DEACTIVATED',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: { sku: product.sku, name: product.name },
     });
 
     return product;
@@ -388,6 +454,16 @@ export class MasterDataService {
   private async assertProduct(context: TenantContext, productId: string) {
     const product = await this.prisma.product.findFirst({
       where: { id: productId, tenantId: context.tenantId, isActive: true },
+    });
+
+    if (!product) {
+      throw new NotFoundException('Product not found for this tenant.');
+    }
+  }
+
+  private async assertProductBelongsToTenant(context: TenantContext, productId: string) {
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, tenantId: context.tenantId },
     });
 
     if (!product) {
