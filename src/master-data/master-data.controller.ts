@@ -12,6 +12,7 @@ import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdatePartnerDto } from './dto/update-partner.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { MasterDataService } from './master-data.service';
 
@@ -82,6 +83,22 @@ export class MasterDataController {
   @RequirePermission('master_data.manage')
   createCustomer(@Req() request: Request, @Body() dto: CreatePartnerDto) {
     return this.masterData.createCustomer(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('customers/:customerId')
+  @RequirePermission('master_data.manage')
+  updateCustomer(
+    @Req() request: Request,
+    @Param('customerId') customerId: string,
+    @Body() dto: UpdatePartnerDto,
+  ) {
+    return this.masterData.updateCustomer(tenantContextFromRequest(request), customerId, dto);
+  }
+
+  @Patch('customers/:customerId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateCustomer(@Req() request: Request, @Param('customerId') customerId: string) {
+    return this.masterData.deactivateCustomer(tenantContextFromRequest(request), customerId);
   }
 
   @Get('suppliers')
