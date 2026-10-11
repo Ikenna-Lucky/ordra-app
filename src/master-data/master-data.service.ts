@@ -13,6 +13,8 @@ import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdatePartnerDto } from './dto/update-partner.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 
 @Injectable()
 export class MasterDataService {
@@ -121,6 +123,71 @@ export class MasterDataService {
     return product;
   }
 
+  async updateProduct(context: TenantContext, productId: string, dto: UpdateProductDto) {
+    await this.assertProductBelongsToTenant(context, productId);
+
+    if (dto.categoryId) {
+      await this.assertCategory(context, dto.categoryId);
+    }
+
+    if (dto.baseUnitId) {
+      await this.assertUnit(context, dto.baseUnitId);
+    }
+
+    const currencyCode = dto.currencyCode
+      ? await this.tenantTransactionCurrency(context, dto.currencyCode)
+      : undefined;
+
+    const product = await this.prisma.product.update({
+      where: { id: productId },
+      data: {
+        sku: dto.sku?.toUpperCase(),
+        name: dto.name,
+        categoryId: dto.categoryId,
+        baseUnitId: dto.baseUnitId,
+        productType: dto.productType,
+        sellingPriceMinor: dto.sellingPriceMinor,
+        currencyCode,
+        reorderLevel: dto.reorderLevel,
+      },
+      include: {
+        category: true,
+        baseUnit: true,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'PRODUCT_UPDATED',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: { sku: product.sku, name: product.name, productType: product.productType },
+    });
+
+    return product;
+  }
+
+  async deactivateProduct(context: TenantContext, productId: string) {
+    await this.assertProductBelongsToTenant(context, productId);
+
+    const product = await this.prisma.product.update({
+      where: { id: productId },
+      data: { isActive: false },
+      include: {
+        category: true,
+        baseUnit: true,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'PRODUCT_DEACTIVATED',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: { sku: product.sku, name: product.name },
+    });
+
+    return product;
+  }
+
   listCustomers(context: TenantContext) {
     return this.listPartners(context, ['CUSTOMER', 'BOTH']);
   }
@@ -129,12 +196,28 @@ export class MasterDataService {
     return this.createPartner(context, 'CUSTOMER', dto);
   }
 
+  updateCustomer(context: TenantContext, customerId: string, dto: UpdatePartnerDto) {
+    return this.updatePartner(context, customerId, ['CUSTOMER', 'BOTH'], 'CUSTOMER_UPDATED', dto);
+  }
+
+  deactivateCustomer(context: TenantContext, customerId: string) {
+    return this.deactivatePartner(context, customerId, ['CUSTOMER', 'BOTH'], 'CUSTOMER_DEACTIVATED');
+  }
+
   listSuppliers(context: TenantContext) {
     return this.listPartners(context, ['SUPPLIER', 'BOTH']);
   }
 
   createSupplier(context: TenantContext, dto: CreatePartnerDto) {
     return this.createPartner(context, 'SUPPLIER', dto);
+  }
+
+  updateSupplier(context: TenantContext, supplierId: string, dto: UpdatePartnerDto) {
+    return this.updatePartner(context, supplierId, ['SUPPLIER', 'BOTH'], 'SUPPLIER_UPDATED', dto);
+  }
+
+  deactivateSupplier(context: TenantContext, supplierId: string) {
+    return this.deactivatePartner(context, supplierId, ['SUPPLIER', 'BOTH'], 'SUPPLIER_DEACTIVATED');
   }
 
   listChartAccounts(context: TenantContext) {
@@ -365,6 +448,68 @@ export class MasterDataService {
     return partner;
   }
 
+  private async updatePartner(
+    context: TenantContext,
+    partnerId: string,
+    partnerTypes: PartnerType[],
+    auditAction: string,
+    dto: UpdatePartnerDto,
+  ) {
+    await this.assertPartner(context, partnerId, partnerTypes);
+    const currencyCode = dto.currencyCode
+      ? await this.tenantTransactionCurrency(context, dto.currencyCode)
+      : undefined;
+
+    const partner = await this.prisma.partner.update({
+      where: { id: partnerId },
+      data: {
+        name: dto.name,
+        code: dto.code?.toUpperCase(),
+        email: dto.email?.toLowerCase(),
+        phone: dto.phone,
+        taxIdentifier: dto.taxIdentifier,
+        addressLine1: dto.addressLine1,
+        city: dto.city,
+        state: dto.state,
+        countryCode: dto.countryCode?.toUpperCase(),
+        currencyCode,
+        paymentTermsDays: dto.paymentTermsDays,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: auditAction,
+      entityType: 'Partner',
+      entityId: partner.id,
+      metadata: { code: partner.code, name: partner.name, partnerType: partner.partnerType },
+    });
+
+    return partner;
+  }
+
+  private async deactivatePartner(
+    context: TenantContext,
+    partnerId: string,
+    partnerTypes: PartnerType[],
+    auditAction: string,
+  ) {
+    await this.assertPartner(context, partnerId, partnerTypes);
+
+    const partner = await this.prisma.partner.update({
+      where: { id: partnerId },
+      data: { isActive: false },
+    });
+
+    await this.audit.record(context, {
+      action: auditAction,
+      entityType: 'Partner',
+      entityId: partner.id,
+      metadata: { code: partner.code, name: partner.name, partnerType: partner.partnerType },
+    });
+
+    return partner;
+  }
+
   private async assertCategory(context: TenantContext, categoryId: string) {
     const category = await this.prisma.productCategory.findFirst({
       where: { id: categoryId, tenantId: context.tenantId, isActive: true },
@@ -392,6 +537,30 @@ export class MasterDataService {
 
     if (!product) {
       throw new NotFoundException('Product not found for this tenant.');
+    }
+  }
+
+  private async assertProductBelongsToTenant(context: TenantContext, productId: string) {
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, tenantId: context.tenantId },
+    });
+
+    if (!product) {
+      throw new NotFoundException('Product not found for this tenant.');
+    }
+  }
+
+  private async assertPartner(
+    context: TenantContext,
+    partnerId: string,
+    partnerTypes: PartnerType[],
+  ) {
+    const partner = await this.prisma.partner.findFirst({
+      where: { id: partnerId, tenantId: context.tenantId, partnerType: { in: partnerTypes } },
+    });
+
+    if (!partner) {
+      throw new NotFoundException('Partner not found for this tenant.');
     }
   }
 

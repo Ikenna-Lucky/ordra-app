@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   PlatformOperatorRole,
+  PlatformInvoiceStatus,
   PlatformPlanStatus,
   TenantStatus,
   TenantSubscriptionStatus,
@@ -33,6 +34,9 @@ describe('PlatformSubscriptionsService', () => {
       code: 'GROWTH',
       name: 'Growth',
       status: PlatformPlanStatus.ACTIVE,
+      priceMinor: 3500000,
+      currencyCode: 'NGN',
+      marketPrices: [],
     };
     const updatedSubscription = subscriptionFixture({
       platformPlanId: 'plan_growth',
@@ -60,7 +64,7 @@ describe('PlatformSubscriptionsService', () => {
         planCode: ' GROWTH ',
         reason: ' Customer upgraded after usage review ',
       }),
-    ).resolves.toBe(updatedSubscription);
+    ).resolves.toEqual(withEffectivePrice(updatedSubscription));
 
     expect(tx.platformPlan.findUnique).toHaveBeenCalledWith({ where: { code: 'GROWTH' } });
     expect(tx.tenantSubscription.update).toHaveBeenCalledWith({
@@ -108,7 +112,7 @@ describe('PlatformSubscriptionsService', () => {
         graceUntil: '2099-01-01T00:00:00.000Z',
         reason: 'Invoice overdue',
       }),
-    ).resolves.toBe(updatedSubscription);
+    ).resolves.toEqual(withEffectivePrice(updatedSubscription));
 
     expect(tx.tenantSubscription.update).toHaveBeenCalledWith({
       where: { id: 'subscription_1' },
@@ -220,11 +224,157 @@ describe('PlatformSubscriptionsService', () => {
 
     expect(tx.tenantSubscription.update).not.toHaveBeenCalled();
   });
+
+  it('issues the current subscription invoice from the tenant market price', async () => {
+    const subscription = subscriptionFixture({
+      tenant: {
+        id: 'tenant_1',
+        name: 'Acme Stores',
+        slug: 'acme',
+        status: TenantStatus.ACTIVE,
+        baseCurrency: 'USD',
+        marketProfile: { code: 'US', name: 'United States' },
+        marketSettings: null,
+      },
+      platformPlan: {
+        id: 'plan_starter',
+        code: 'STARTER',
+        name: 'Starter',
+        status: PlatformPlanStatus.ACTIVE,
+        priceMinor: 1500000,
+        currencyCode: 'NGN',
+        marketPrices: [
+          {
+            priceMinor: 2900,
+            currencyCode: 'USD',
+            isActive: true,
+            marketProfile: { code: 'US', name: 'United States' },
+          },
+        ],
+      },
+    });
+    const invoice = {
+      id: 'platform_invoice_1',
+      tenantId: 'tenant_1',
+      reference: 'ORDRA-SUB-20261001-20261101',
+      amountMinor: 2900,
+      currencyCode: 'USD',
+      status: PlatformInvoiceStatus.ISSUED,
+      dueDate: subscription.currentPeriodEnd,
+    };
+    const tx = {
+      platformSubscriptionInvoice: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue(invoice),
+      },
+      platformAuditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
+      },
+    };
+    const prisma = {
+      tenantSubscription: {
+        findFirst: jest.fn().mockResolvedValue(subscription),
+      },
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new PlatformSubscriptionsService(prisma as never);
+
+    await expect(service.issueCurrentInvoice(platformContext(), 'tenant_1')).resolves.toBe(invoice);
+
+    expect(tx.platformSubscriptionInvoice.findUnique).toHaveBeenCalledWith({
+      where: {
+        tenantId_reference: {
+          tenantId: 'tenant_1',
+          reference: 'ORDRA-SUB-20261001-20261101',
+        },
+      },
+    });
+    expect(tx.platformSubscriptionInvoice.create).toHaveBeenCalledWith({
+      data: {
+        tenantId: 'tenant_1',
+        reference: 'ORDRA-SUB-20261001-20261101',
+        amountMinor: 2900,
+        currencyCode: 'USD',
+        status: PlatformInvoiceStatus.ISSUED,
+        dueDate: subscription.currentPeriodEnd,
+      },
+    });
+    expect(tx.platformAuditEvent.create).toHaveBeenCalledWith({
+      data: {
+        operatorId: 'operator_1',
+        action: 'TENANT_SUBSCRIPTION_INVOICE_ISSUED',
+        entityType: 'PlatformSubscriptionInvoice',
+        entityId: 'platform_invoice_1',
+        metadata: {
+          tenantId: 'tenant_1',
+          subscriptionId: 'subscription_1',
+          platformPlanCode: 'STARTER',
+          reference: 'ORDRA-SUB-20261001-20261101',
+          amountMinor: 2900,
+          currencyCode: 'USD',
+          periodStart: '2026-10-01T00:00:00.000Z',
+          periodEnd: '2026-11-01T00:00:00.000Z',
+          priceSource: 'MARKET_PRICE',
+          marketCode: 'US',
+          operatorRole: PlatformOperatorRole.BILLING,
+        },
+      },
+    });
+  });
+
+  it('returns an existing current-period invoice without creating a duplicate', async () => {
+    const existingInvoice = {
+      id: 'platform_invoice_existing',
+      reference: 'ORDRA-SUB-20261001-20261101',
+      amountMinor: 1500000,
+      currencyCode: 'NGN',
+    };
+    const tx = {
+      platformSubscriptionInvoice: {
+        findUnique: jest.fn().mockResolvedValue(existingInvoice),
+        create: jest.fn(),
+      },
+      platformAuditEvent: {
+        create: jest.fn(),
+      },
+    };
+    const prisma = {
+      tenantSubscription: {
+        findFirst: jest.fn().mockResolvedValue(subscriptionFixture()),
+      },
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+    };
+    const service = new PlatformSubscriptionsService(prisma as never);
+
+    await expect(service.issueCurrentInvoice(platformContext(), 'tenant_1')).resolves.toBe(
+      existingInvoice,
+    );
+
+    expect(tx.platformSubscriptionInvoice.create).not.toHaveBeenCalled();
+    expect(tx.platformAuditEvent.create).not.toHaveBeenCalled();
+  });
 });
 
 const subscriptionInclude = {
-  tenant: { select: { id: true, name: true, slug: true, status: true } },
-  platformPlan: true,
+  tenant: {
+    include: {
+      marketProfile: { select: { code: true, name: true } },
+      marketSettings: {
+        select: {
+          baseCurrency: true,
+          marketProfile: { select: { code: true, name: true } },
+        },
+      },
+    },
+  },
+  platformPlan: {
+    include: {
+      marketPrices: {
+        where: { isActive: true },
+        include: { marketProfile: { select: { code: true, name: true } } },
+      },
+    },
+  },
 };
 
 function platformContext(
@@ -256,14 +406,32 @@ function subscriptionFixture(overrides: Partial<SubscriptionFixture> = {}): Subs
       name: 'Acme Stores',
       slug: 'acme',
       status: TenantStatus.ACTIVE,
+      baseCurrency: 'NGN',
+      marketProfile: { code: 'NG', name: 'Nigeria' },
+      marketSettings: null,
     },
     platformPlan: {
       id: 'plan_starter',
       code: 'STARTER',
       name: 'Starter',
       status: PlatformPlanStatus.ACTIVE,
+      priceMinor: 1500000,
+      currencyCode: 'NGN',
+      marketPrices: [],
     },
     ...overrides,
+  };
+}
+
+function withEffectivePrice(subscription: SubscriptionFixture) {
+  return {
+    ...subscription,
+    effectivePrice: {
+      priceMinor: subscription.platformPlan.priceMinor,
+      currencyCode: subscription.platformPlan.currencyCode,
+      market: { code: 'NG', name: 'Nigeria' },
+      source: 'PLAN_DEFAULT',
+    },
   };
 }
 
@@ -282,11 +450,25 @@ type SubscriptionFixture = {
     name: string;
     slug: string;
     status: TenantStatus;
+    baseCurrency: string;
+    marketProfile: { code: string; name: string } | null;
+    marketSettings: {
+      baseCurrency: string;
+      marketProfile?: { code: string; name: string } | null;
+    } | null;
   };
   platformPlan: {
     id: string;
     code: string;
     name: string;
     status: PlatformPlanStatus;
+    priceMinor: number;
+    currencyCode: string;
+    marketPrices: Array<{
+      priceMinor: number;
+      currencyCode: string;
+      isActive: boolean;
+      marketProfile: { code: string; name: string };
+    }>;
   };
 };

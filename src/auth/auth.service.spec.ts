@@ -29,6 +29,7 @@ describe('AuthService', () => {
             status: TenantStatus.ACTIVE,
             countryCode: 'NG',
             baseCurrency: 'NGN',
+            marketProfile: { code: 'NG', name: 'Nigeria' },
             subscriptions: [
               {
                 id: 'subscription_1',
@@ -42,6 +43,7 @@ describe('AuthService', () => {
                   name: 'Starter',
                   priceMinor: 1500000,
                   currencyCode: 'NGN',
+                  marketPrices: [],
                 },
               },
             ],
@@ -187,6 +189,13 @@ describe('AuthService', () => {
           name: 'Starter',
           priceMinor: 1500000,
           currencyCode: 'NGN',
+          marketPrices: [],
+        },
+        effectivePrice: {
+          priceMinor: 1500000,
+          currencyCode: 'NGN',
+          market: { code: 'NG', name: 'Nigeria' },
+          source: 'PLAN_DEFAULT',
         },
       },
       platform: {

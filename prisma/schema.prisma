@@ -559,22 +559,23 @@ model Tenant {
 }
 
 model MarketProfile {
-  id                      String                 @id @default(uuid())
-  code                    String                 @unique
+  id                      String                    @id @default(uuid())
+  code                    String                    @unique
   name                    String
   countryCode             String
   defaultCurrency         String
   defaultTimezone         String
   defaultLocale           String
   taxLabel                String?
-  supportedCurrenciesJson Json                   @default("[]")
-  paymentProvidersJson    Json                   @default("[]")
-  invoiceComplianceJson   Json                   @default("{}")
-  isActive                Boolean                @default(true)
-  createdAt               DateTime               @default(now())
-  updatedAt               DateTime               @updatedAt
+  supportedCurrenciesJson Json                      @default("[]")
+  paymentProvidersJson    Json                      @default("[]")
+  invoiceComplianceJson   Json                      @default("{}")
+  isActive                Boolean                   @default(true)
+  createdAt               DateTime                  @default(now())
+  updatedAt               DateTime                  @updatedAt
   tenants                 Tenant[]
   tenantMarketSettings    TenantMarketSettings[]
+  platformPlanPrices      PlatformPlanMarketPrice[]
 
   @@index([countryCode, isActive])
   @@index([defaultCurrency, isActive])
@@ -1356,18 +1357,36 @@ model ReportSnapshot {
 }
 
 model PlatformPlan {
-  id            String               @id @default(uuid())
+  id            String                    @id @default(uuid())
   name          String
-  code          String               @unique
-  status        PlatformPlanStatus   @default(ACTIVE)
-  limitsJson    Json                 @default("{}")
+  code          String                    @unique
+  status        PlatformPlanStatus        @default(ACTIVE)
+  limitsJson    Json                      @default("{}")
   priceMinor    Int?
-  currencyCode  String               @default("NGN")
+  currencyCode  String                    @default("NGN")
+  marketPrices  PlatformPlanMarketPrice[]
   subscriptions TenantSubscription[]
-  createdAt     DateTime             @default(now())
-  updatedAt     DateTime             @updatedAt
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
 
   @@index([status])
+}
+
+model PlatformPlanMarketPrice {
+  id              String        @id @default(uuid())
+  platformPlanId  String
+  platformPlan    PlatformPlan  @relation(fields: [platformPlanId], references: [id], onDelete: Cascade)
+  marketProfileId String
+  marketProfile   MarketProfile @relation(fields: [marketProfileId], references: [id], onDelete: Restrict)
+  priceMinor      Int
+  currencyCode    String
+  isActive        Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([platformPlanId, marketProfileId])
+  @@index([marketProfileId, isActive])
+  @@index([currencyCode, isActive])
 }
 
 model TenantSubscription {

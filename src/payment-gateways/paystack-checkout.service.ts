@@ -142,7 +142,7 @@ export class PaystackCheckoutService {
   }
 
   private paystackSecretKey() {
-    if (this.config.get<string>('PAYMENT_GATEWAY_PROVIDER') !== 'paystack') {
+    if (this.config.get<string>('PAYMENT_GATEWAY_PROVIDER') === 'disabled') {
       throw new UnauthorizedException('Paystack checkout is not enabled.');
     }
 

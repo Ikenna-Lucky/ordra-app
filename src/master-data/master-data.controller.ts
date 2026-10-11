@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -12,6 +12,8 @@ import { CreateProductCategoryDto } from './dto/create-product-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
+import { UpdatePartnerDto } from './dto/update-partner.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
 import { MasterDataService } from './master-data.service';
 
 @UseGuards(AccessGuard)
@@ -55,6 +57,22 @@ export class MasterDataController {
     return this.masterData.createProduct(tenantContextFromRequest(request), dto);
   }
 
+  @Patch('products/:productId')
+  @RequirePermission('master_data.manage')
+  updateProduct(
+    @Req() request: Request,
+    @Param('productId') productId: string,
+    @Body() dto: UpdateProductDto,
+  ) {
+    return this.masterData.updateProduct(tenantContextFromRequest(request), productId, dto);
+  }
+
+  @Patch('products/:productId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateProduct(@Req() request: Request, @Param('productId') productId: string) {
+    return this.masterData.deactivateProduct(tenantContextFromRequest(request), productId);
+  }
+
   @Get('customers')
   @RequirePermission('master_data.read')
   listCustomers(@Req() request: Request) {
@@ -67,6 +85,22 @@ export class MasterDataController {
     return this.masterData.createCustomer(tenantContextFromRequest(request), dto);
   }
 
+  @Patch('customers/:customerId')
+  @RequirePermission('master_data.manage')
+  updateCustomer(
+    @Req() request: Request,
+    @Param('customerId') customerId: string,
+    @Body() dto: UpdatePartnerDto,
+  ) {
+    return this.masterData.updateCustomer(tenantContextFromRequest(request), customerId, dto);
+  }
+
+  @Patch('customers/:customerId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateCustomer(@Req() request: Request, @Param('customerId') customerId: string) {
+    return this.masterData.deactivateCustomer(tenantContextFromRequest(request), customerId);
+  }
+
   @Get('suppliers')
   @RequirePermission('master_data.read')
   listSuppliers(@Req() request: Request) {
@@ -77,6 +111,22 @@ export class MasterDataController {
   @RequirePermission('master_data.manage')
   createSupplier(@Req() request: Request, @Body() dto: CreatePartnerDto) {
     return this.masterData.createSupplier(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('suppliers/:supplierId')
+  @RequirePermission('master_data.manage')
+  updateSupplier(
+    @Req() request: Request,
+    @Param('supplierId') supplierId: string,
+    @Body() dto: UpdatePartnerDto,
+  ) {
+    return this.masterData.updateSupplier(tenantContextFromRequest(request), supplierId, dto);
+  }
+
+  @Patch('suppliers/:supplierId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateSupplier(@Req() request: Request, @Param('supplierId') supplierId: string) {
+    return this.masterData.deactivateSupplier(tenantContextFromRequest(request), supplierId);
   }
 
   @Get('chart-accounts')

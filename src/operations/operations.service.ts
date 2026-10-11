@@ -20,6 +20,7 @@ import {
   TenantSubscriptionStatus,
 } from '@prisma/client';
 import { paginatedResponse, paginationFromQuery } from '../common/pagination';
+import { effectivePlanPrice } from '../common/platform-billing-pricing';
 import { PrismaService } from '../database/prisma.service';
 import { PlatformCheckoutGatewayService } from '../payment-gateways/platform-checkout-gateway.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -250,7 +251,7 @@ export class OperationsService {
   async getCurrentSubscription(context: TenantContext) {
     const subscription = await this.prisma.tenantSubscription.findFirst({
       where: { tenantId: context.tenantId },
-      include: { platformPlan: true },
+      include: this.subscriptionInclude(),
       orderBy: { currentPeriodEnd: 'desc' },
     });
 
@@ -258,7 +259,13 @@ export class OperationsService {
       throw new NotFoundException('Tenant subscription not found.');
     }
 
-    return subscription;
+    return {
+      ...subscription,
+      effectivePrice: effectivePlanPrice(
+        subscription.platformPlan,
+        this.tenantMarket(subscription),
+      ),
+    };
   }
 
   listPlatformInvoices(context: TenantContext) {
@@ -280,6 +287,23 @@ export class OperationsService {
             id: true,
             name: true,
             slug: true,
+            marketProfile: {
+              select: {
+                code: true,
+                paymentProvidersJson: true,
+              },
+            },
+            marketSettings: {
+              select: {
+                enabledPaymentProvidersJson: true,
+                marketProfile: {
+                  select: {
+                    code: true,
+                    paymentProvidersJson: true,
+                  },
+                },
+              },
+            },
             memberships: {
               where: {
                 id: context.membershipId,
@@ -330,6 +354,15 @@ export class OperationsService {
       amountMinor: invoice.amountMinor,
       currencyCode: invoice.currencyCode,
       reference: invoice.reference,
+      marketCode:
+        invoice.tenant.marketSettings?.marketProfile?.code ??
+        invoice.tenant.marketProfile?.code ??
+        null,
+      enabledPaymentProviders:
+        this.jsonStringArray(invoice.tenant.marketSettings?.enabledPaymentProvidersJson) ??
+        this.jsonStringArray(invoice.tenant.marketSettings?.marketProfile?.paymentProvidersJson) ??
+        this.jsonStringArray(invoice.tenant.marketProfile?.paymentProvidersJson) ??
+        [],
       metadata: {
         tenantId: invoice.tenantId,
         tenantSlug: invoice.tenant.slug,
@@ -756,6 +789,58 @@ export class OperationsService {
       documentRenders: { select: { id: true, entityType: true, entityId: true, status: true } },
       reportSnapshots: { select: { id: true, reportKey: true, status: true } },
     };
+  }
+
+  private subscriptionInclude(): Prisma.TenantSubscriptionInclude {
+    return {
+      tenant: {
+        include: {
+          marketProfile: { select: { code: true, name: true } },
+          marketSettings: {
+            select: {
+              baseCurrency: true,
+              marketProfile: { select: { code: true, name: true } },
+            },
+          },
+        },
+      },
+      platformPlan: {
+        include: {
+          marketPrices: {
+            where: { isActive: true },
+            include: { marketProfile: { select: { code: true, name: true } } },
+          },
+        },
+      },
+    };
+  }
+
+  private tenantMarket(subscription: {
+    tenant: {
+      baseCurrency: string;
+      marketProfile?: { code: string; name: string } | null;
+      marketSettings?: {
+        baseCurrency: string;
+        marketProfile?: { code: string; name: string } | null;
+      } | null;
+    };
+  }) {
+    return {
+      baseCurrency:
+        subscription.tenant.marketSettings?.baseCurrency ?? subscription.tenant.baseCurrency,
+      marketProfile:
+        subscription.tenant.marketSettings?.marketProfile ??
+        subscription.tenant.marketProfile ??
+        null,
+    };
+  }
+
+  private jsonStringArray(value: Prisma.JsonValue | undefined) {
+    if (!Array.isArray(value)) {
+      return null;
+    }
+
+    return value.filter((item): item is string => typeof item === 'string');
   }
 
   private exportJobInclude(): Prisma.ExportJobInclude {

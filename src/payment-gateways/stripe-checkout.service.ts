@@ -114,7 +114,7 @@ export class StripeCheckoutService {
   }
 
   private stripeSecretKey() {
-    if (this.config.get<string>('PAYMENT_GATEWAY_PROVIDER') !== 'stripe') {
+    if (this.config.get<string>('PAYMENT_GATEWAY_PROVIDER') === 'disabled') {
       throw new UnauthorizedException('Stripe checkout is not enabled.');
     }
 

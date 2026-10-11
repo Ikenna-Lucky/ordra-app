@@ -1,6 +1,7 @@
 import {
   MembershipStatus,
   PartnerType,
+  Prisma,
   PlatformPlanStatus,
   PrismaClient,
   ProductType,
@@ -67,6 +68,27 @@ async function main() {
       },
     });
 
+    await tx.platformPlanMarketPrice.upsert({
+      where: {
+        platformPlanId_marketProfileId: {
+          platformPlanId: plan.id,
+          marketProfileId: nigeriaMarket.id,
+        },
+      },
+      update: {
+        priceMinor: 0,
+        currencyCode: 'NGN',
+        isActive: true,
+      },
+      create: {
+        platformPlanId: plan.id,
+        marketProfileId: nigeriaMarket.id,
+        priceMinor: 0,
+        currencyCode: 'NGN',
+        isActive: true,
+      },
+    });
+
     const tenant = await tx.tenant.upsert({
       where: { slug: DEMO_TENANT_SLUG },
       update: {
@@ -94,8 +116,8 @@ async function main() {
         locale: nigeriaMarket.defaultLocale,
         taxLabel: nigeriaMarket.taxLabel,
         supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
       create: {
         tenantId: tenant.id,
@@ -106,8 +128,8 @@ async function main() {
         locale: nigeriaMarket.defaultLocale,
         taxLabel: nigeriaMarket.taxLabel,
         supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson,
+        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
     });
 

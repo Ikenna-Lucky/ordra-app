@@ -1,16 +1,12 @@
 -- Seed dedicated billing payment permission.
-INSERT INTO "Permission" ("id", "key", "description", "createdAt", "updatedAt")
+INSERT INTO "Permission" ("id", "key", "description")
 VALUES (
     'permission_operations_billing_pay',
     'operations.billing.pay',
-    'Create and verify tenant platform subscription payments.',
-    CURRENT_TIMESTAMP,
-    CURRENT_TIMESTAMP
+    'Create and verify tenant platform subscription payments.'
 )
 ON CONFLICT ("key") DO UPDATE
-SET
-    "description" = EXCLUDED."description",
-    "updatedAt" = CURRENT_TIMESTAMP;
+SET "description" = EXCLUDED."description";
 
 -- Existing billing roles that could view platform billing can receive the narrower payment action permission.
 INSERT INTO "RolePermission" ("roleId", "permissionId")
