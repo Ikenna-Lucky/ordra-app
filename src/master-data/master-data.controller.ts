@@ -113,6 +113,22 @@ export class MasterDataController {
     return this.masterData.createSupplier(tenantContextFromRequest(request), dto);
   }
 
+  @Patch('suppliers/:supplierId')
+  @RequirePermission('master_data.manage')
+  updateSupplier(
+    @Req() request: Request,
+    @Param('supplierId') supplierId: string,
+    @Body() dto: UpdatePartnerDto,
+  ) {
+    return this.masterData.updateSupplier(tenantContextFromRequest(request), supplierId, dto);
+  }
+
+  @Patch('suppliers/:supplierId/deactivate')
+  @RequirePermission('master_data.manage')
+  deactivateSupplier(@Req() request: Request, @Param('supplierId') supplierId: string) {
+    return this.masterData.deactivateSupplier(tenantContextFromRequest(request), supplierId);
+  }
+
   @Get('chart-accounts')
   @RequirePermission('master_data.read')
   listChartAccounts(@Req() request: Request) {

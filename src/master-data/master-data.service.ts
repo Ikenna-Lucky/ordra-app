@@ -212,6 +212,14 @@ export class MasterDataService {
     return this.createPartner(context, 'SUPPLIER', dto);
   }
 
+  updateSupplier(context: TenantContext, supplierId: string, dto: UpdatePartnerDto) {
+    return this.updatePartner(context, supplierId, ['SUPPLIER', 'BOTH'], 'SUPPLIER_UPDATED', dto);
+  }
+
+  deactivateSupplier(context: TenantContext, supplierId: string) {
+    return this.deactivatePartner(context, supplierId, ['SUPPLIER', 'BOTH'], 'SUPPLIER_DEACTIVATED');
+  }
+
   listChartAccounts(context: TenantContext) {
     return this.prisma.chartAccount.findMany({
       where: { tenantId: context.tenantId },
