@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
@@ -41,6 +41,20 @@ export class AccessController {
       tenantContextFromRequest(request),
       roleId,
       dto.permissionKey,
+    );
+  }
+
+  @Delete('roles/:roleId/permissions/:permissionKey')
+  @RequirePermission('access.roles.manage')
+  revokePermission(
+    @Req() request: Request,
+    @Param('roleId') roleId: string,
+    @Param('permissionKey') permissionKey: string,
+  ) {
+    return this.access.revokePermission(
+      tenantContextFromRequest(request),
+      roleId,
+      permissionKey,
     );
   }
 }

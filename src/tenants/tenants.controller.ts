@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -6,7 +6,9 @@ import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
+import { UpdateBranchDto } from './dto/update-branch.dto';
 import { UpdateTenantMarketSettingsDto } from './dto/update-tenant-market-settings.dto';
+import { UpdateWarehouseDto } from './dto/update-warehouse.dto';
 import { TenantsService } from './tenants.service';
 
 @Controller('tenants')
@@ -56,10 +58,46 @@ export class TenantsController {
     return this.tenants.createBranch(tenantContextFromRequest(request), dto);
   }
 
+  @Patch('current/branches/:branchId')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  updateBranch(
+    @Req() request: Request,
+    @Param('branchId') branchId: string,
+    @Body() dto: UpdateBranchDto,
+  ) {
+    return this.tenants.updateBranch(tenantContextFromRequest(request), branchId, dto);
+  }
+
+  @Patch('current/branches/:branchId/deactivate')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  deactivateBranch(@Req() request: Request, @Param('branchId') branchId: string) {
+    return this.tenants.deactivateBranch(tenantContextFromRequest(request), branchId);
+  }
+
   @Post('current/warehouses')
   @UseGuards(AccessGuard)
   @RequirePermission('tenant.structure.manage')
   createWarehouse(@Req() request: Request, @Body() dto: CreateWarehouseDto) {
     return this.tenants.createWarehouse(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('current/warehouses/:warehouseId')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  updateWarehouse(
+    @Req() request: Request,
+    @Param('warehouseId') warehouseId: string,
+    @Body() dto: UpdateWarehouseDto,
+  ) {
+    return this.tenants.updateWarehouse(tenantContextFromRequest(request), warehouseId, dto);
+  }
+
+  @Patch('current/warehouses/:warehouseId/deactivate')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  deactivateWarehouse(@Req() request: Request, @Param('warehouseId') warehouseId: string) {
+    return this.tenants.deactivateWarehouse(tenantContextFromRequest(request), warehouseId);
   }
 }

@@ -13,7 +13,9 @@ import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
+import { UpdateBranchDto } from './dto/update-branch.dto';
 import { UpdateTenantMarketSettingsDto } from './dto/update-tenant-market-settings.dto';
+import { UpdateWarehouseDto } from './dto/update-warehouse.dto';
 
 @Injectable()
 export class TenantsService {
@@ -559,6 +561,53 @@ export class TenantsService {
     return branch;
   }
 
+  async updateBranch(context: TenantContext, branchId: string, dto: UpdateBranchDto) {
+    await this.assertBranch(context, branchId);
+
+    const branch = await this.prisma.branch.update({
+      where: { id: branchId },
+      data: {
+        code: dto.code?.toUpperCase(),
+        name: dto.name,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'BRANCH_UPDATED',
+      entityType: 'Branch',
+      entityId: branch.id,
+      metadata: { code: branch.code, name: branch.name },
+    });
+
+    return branch;
+  }
+
+  async deactivateBranch(context: TenantContext, branchId: string) {
+    await this.assertBranch(context, branchId);
+
+    const activeWarehouses = await this.prisma.warehouse.count({
+      where: { tenantId: context.tenantId, branchId, isActive: true },
+    });
+
+    if (activeWarehouses > 0) {
+      throw new BadRequestException('Deactivate or reassign active warehouses before deactivating this branch.');
+    }
+
+    const branch = await this.prisma.branch.update({
+      where: { id: branchId },
+      data: { isActive: false },
+    });
+
+    await this.audit.record(context, {
+      action: 'BRANCH_DEACTIVATED',
+      entityType: 'Branch',
+      entityId: branch.id,
+      metadata: { code: branch.code, name: branch.name },
+    });
+
+    return branch;
+  }
+
   async createWarehouse(context: TenantContext, dto: CreateWarehouseDto) {
     if (dto.branchId) {
       const branch = await this.prisma.branch.findFirst({
@@ -587,5 +636,69 @@ export class TenantsService {
     });
 
     return warehouse;
+  }
+
+  async updateWarehouse(context: TenantContext, warehouseId: string, dto: UpdateWarehouseDto) {
+    await this.assertWarehouse(context, warehouseId);
+
+    if (dto.branchId) {
+      await this.assertBranch(context, dto.branchId);
+    }
+
+    const warehouse = await this.prisma.warehouse.update({
+      where: { id: warehouseId },
+      data: {
+        branchId: dto.branchId,
+        code: dto.code?.toUpperCase(),
+        name: dto.name,
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'WAREHOUSE_UPDATED',
+      entityType: 'Warehouse',
+      entityId: warehouse.id,
+      metadata: { code: warehouse.code, name: warehouse.name, branchId: warehouse.branchId },
+    });
+
+    return warehouse;
+  }
+
+  async deactivateWarehouse(context: TenantContext, warehouseId: string) {
+    await this.assertWarehouse(context, warehouseId);
+
+    const warehouse = await this.prisma.warehouse.update({
+      where: { id: warehouseId },
+      data: { isActive: false },
+    });
+
+    await this.audit.record(context, {
+      action: 'WAREHOUSE_DEACTIVATED',
+      entityType: 'Warehouse',
+      entityId: warehouse.id,
+      metadata: { code: warehouse.code, name: warehouse.name },
+    });
+
+    return warehouse;
+  }
+
+  private async assertBranch(context: TenantContext, branchId: string) {
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, tenantId: context.tenantId },
+    });
+
+    if (!branch) {
+      throw new NotFoundException('Branch not found for this tenant.');
+    }
+  }
+
+  private async assertWarehouse(context: TenantContext, warehouseId: string) {
+    const warehouse = await this.prisma.warehouse.findFirst({
+      where: { id: warehouseId, tenantId: context.tenantId },
+    });
+
+    if (!warehouse) {
+      throw new NotFoundException('Warehouse not found for this tenant.');
+    }
   }
 }

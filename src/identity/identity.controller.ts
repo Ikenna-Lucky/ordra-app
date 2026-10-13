@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -44,5 +44,15 @@ export class IdentityController {
     @Body() dto: AssignRoleDto,
   ) {
     return this.identity.assignRole(tenantContextFromRequest(request), membershipId, dto);
+  }
+
+  @Delete('members/:membershipId/roles/:roleId')
+  @RequirePermission('identity.members.manage')
+  removeRole(
+    @Req() request: Request,
+    @Param('membershipId') membershipId: string,
+    @Param('roleId') roleId: string,
+  ) {
+    return this.identity.removeRole(tenantContextFromRequest(request), membershipId, roleId);
   }
 }
