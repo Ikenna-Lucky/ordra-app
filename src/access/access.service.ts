@@ -114,4 +114,41 @@ export class AccessService {
 
     return rolePermission;
   }
+
+  async revokePermission(context: TenantContext, roleId: string, permissionKey: string) {
+    const role = await this.prisma.role.findFirst({
+      where: { id: roleId, tenantId: context.tenantId },
+    });
+
+    if (!role) {
+      throw new NotFoundException('Role not found for this tenant.');
+    }
+
+    const permission = await this.prisma.permission.findUnique({
+      where: { key: permissionKey },
+      select: { id: true },
+    });
+
+    if (!permission) {
+      throw new NotFoundException('Permission not found.');
+    }
+
+    await this.prisma.rolePermission.delete({
+      where: {
+        roleId_permissionId: {
+          roleId,
+          permissionId: permission.id,
+        },
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'ROLE_PERMISSION_REVOKED',
+      entityType: 'Role',
+      entityId: roleId,
+      metadata: { permissionKey },
+    });
+
+    return { roleId, permissionKey };
+  }
 }

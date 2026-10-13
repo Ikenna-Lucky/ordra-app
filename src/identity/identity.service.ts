@@ -143,6 +143,29 @@ export class IdentityService {
     return assignment;
   }
 
+  async removeRole(context: TenantContext, membershipId: string, roleId: string) {
+    await this.assertMembership(context, membershipId);
+    await this.assertRole(context, roleId);
+
+    await this.prisma.membershipRole.delete({
+      where: {
+        membershipId_roleId: {
+          membershipId,
+          roleId,
+        },
+      },
+    });
+
+    await this.audit.record(context, {
+      action: 'MEMBER_ROLE_REMOVED',
+      entityType: 'Membership',
+      entityId: membershipId,
+      metadata: { roleId },
+    });
+
+    return { membershipId, roleId };
+  }
+
   private async assertMembership(context: TenantContext, membershipId: string) {
     const membership = await this.prisma.membership.findFirst({
       where: { id: membershipId, tenantId: context.tenantId },
