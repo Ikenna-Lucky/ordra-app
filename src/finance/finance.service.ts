@@ -1727,6 +1727,7 @@ export class FinanceService {
       period: true,
       postedByUser: { select: { id: true, email: true, displayName: true } },
       reversalOfJournal: true,
+      reversals: { select: { id: true, reference: true } },
       lines: { include: { account: true, partner: true, product: true } },
     };
   }
