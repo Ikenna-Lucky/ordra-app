@@ -12,6 +12,7 @@ import {
   StockMovementType,
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
+import { isEarlierAccountingDate } from '../common/accounting-date';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -444,7 +445,7 @@ export class PurchasingService {
           throw new BadRequestException('Supplier payment cannot exceed outstanding bill balance.');
         }
 
-        if (paymentDate < bill.billDate) {
+        if (isEarlierAccountingDate(paymentDate, bill.billDate)) {
           throw new BadRequestException('Payment date cannot be before bill date.');
         }
 
