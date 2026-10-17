@@ -1,0 +1,53 @@
+import { BadRequestException, CallHandler, ConflictException, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { from, lastValueFrom } from 'rxjs';
+import { AuthenticatedRequest } from '../auth/auth.types';
+import { PrismaService } from '../database/prisma.service';
+
+@Injectable()
+export class IdempotencyInterceptor implements NestInterceptor {
+  constructor(private readonly prisma: PrismaService) {}
+
+  intercept(context: ExecutionContext, next: CallHandler) {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const key = request.headers['idempotency-key'];
+    if (!request.auth || !['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) ||
+      !/^\/api\/(sales|purchasing|inventory|finance)(\/|$)/.test(request.path) || !key) return next.handle();
+    if (typeof key !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(key)) {
+      throw new BadRequestException('Invalid idempotency key.');
+    }
+    return from(this.execute(request, key, next));
+  }
+
+  private async execute(request: AuthenticatedRequest, key: string, next: CallHandler) {
+    const tenantId = request.auth!.tenantId;
+    const requestHash = createHash('sha256').update(JSON.stringify({
+      actor: request.auth!.userId, method: request.method,
+      url: request.originalUrl, body: request.body,
+    })).digest('hex');
+    try {
+      await this.prisma.idempotencyKey.create({ data: { tenantId, key, requestHash } });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      const existing = await this.prisma.idempotencyKey.findUniqueOrThrow({ where: { tenantId_key: { tenantId, key } } });
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictException({ code: 'IDEMPOTENCY_MISMATCH', message: 'This request key belongs to a different action. Do not change an unresolved request.' });
+      }
+      if (existing.status === 'COMPLETED') return existing.responseBody;
+      throw new ConflictException({ code: 'OUTCOME_UNCONFIRMED', message: `Request ${key} is still processing or its outcome needs verification. Do not submit a replacement. Contact your administrator if this persists.` });
+    }
+    // Never expire or re-execute an unresolved key: a business transaction may
+    // have committed before a process failure or response persistence failure.
+    const result: unknown = await lastValueFrom(next.handle());
+    const responseBody = JSON.parse(JSON.stringify(result ?? null)) as Prisma.InputJsonValue;
+    await this.prisma.idempotencyKey.update({
+      where: { tenantId_key: { tenantId, key } },
+      data: { status: 'COMPLETED', responseBody: responseBody ?? Prisma.JsonNull },
+    });
+    return result;
+  }
+}
+
+export const idempotencyInterceptorProvider = { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor };

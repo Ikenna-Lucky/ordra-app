@@ -1219,7 +1219,7 @@ export class PurchasingService {
       createdByUser: { select: { id: true, email: true, displayName: true } },
       lines: { include: { product: true, unit: true, taxCode: true } },
       receipts: {
-        include: { supplierBill: true, lines: { include: { product: true } } },
+        include: { warehouse: true, supplierBill: true, lines: { include: { product: true } } },
         orderBy: { receivedAt: 'desc' as const },
       },
       approvalEvents: {
