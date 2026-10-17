@@ -18,6 +18,12 @@ import { FinanceService } from './finance.service';
 export class FinanceController {
   constructor(private readonly finance: FinanceService) {}
 
+  @Get('setup/posting-accounts')
+  @RequirePermission('master_data.read')
+  listPostingAccountReadiness(@Req() request: Request) {
+    return this.finance.listPostingAccountReadiness(tenantContextFromRequest(request));
+  }
+
   @Get('periods')
   @RequirePermission('finance.ledger.read')
   listAccountingPeriods(@Req() request: Request) {

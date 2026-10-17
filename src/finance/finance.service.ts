@@ -27,6 +27,7 @@ import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
+import { POSTING_ACCOUNT_REQUIREMENTS, postingAccountRequirement } from './posting-account-requirements';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -83,6 +84,31 @@ type SupplierPaymentJournalInput = {
 @Injectable()
 export class FinanceService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async listPostingAccountReadiness(context: TenantContext) {
+    const accounts = await this.prisma.chartAccount.findMany({
+      where: {
+        tenantId: context.tenantId,
+        code: { in: POSTING_ACCOUNT_REQUIREMENTS.map((requirement) => requirement.code) },
+      },
+      select: { code: true, accountType: true, isActive: true, isPosting: true },
+    });
+    const byCode = new Map(accounts.map((account) => [account.code, account]));
+
+    return POSTING_ACCOUNT_REQUIREMENTS.map((requirement) => {
+      const account = byCode.get(requirement.code);
+      const status = !account
+        ? 'MISSING'
+        : !account.isActive
+          ? 'INACTIVE'
+          : !account.isPosting
+            ? 'NOT_POSTING'
+            : account.accountType !== requirement.accountType
+              ? 'WRONG_TYPE'
+              : 'READY';
+      return { ...requirement, status };
+    });
+  }
 
   listAccountingPeriods(context: TenantContext) {
     return this.prisma.accountingPeriod.findMany({
@@ -1351,6 +1377,7 @@ export class FinanceService {
     message: string,
     tx: Prisma.TransactionClient,
   ) {
+    const requirement = postingAccountRequirement(code);
     const account = await tx.chartAccount.findFirst({
       where: {
         tenantId: context.tenantId,
@@ -1362,6 +1389,12 @@ export class FinanceService {
 
     if (!account) {
       throw new BadRequestException(message);
+    }
+
+    if (requirement && account.accountType !== requirement.accountType) {
+      throw new BadRequestException(
+        `Account ${code} must have type ${requirement.accountType} before posting.`,
+      );
     }
 
     return account;
