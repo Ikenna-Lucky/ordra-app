@@ -27,7 +27,8 @@ import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
-import { POSTING_ACCOUNT_REQUIREMENTS, postingAccountRequirement } from './posting-account-requirements';
+import { SetPostingAccountDto } from './dto/set-posting-account.dto';
+import { POSTING_ACCOUNT_REQUIREMENTS, postingAccountRequirement, PostingAccountRole } from './posting-account-requirements';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -86,19 +87,16 @@ export class FinanceService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listPostingAccountReadiness(context: TenantContext) {
-    const accounts = await this.prisma.chartAccount.findMany({
-      where: {
-        tenantId: context.tenantId,
-        code: { in: POSTING_ACCOUNT_REQUIREMENTS.map((requirement) => requirement.code) },
-      },
-      select: { code: true, accountType: true, isActive: true, isPosting: true },
+    const mappings = await this.prisma.financePostingAccountMapping.findMany({
+      where: { tenantId: context.tenantId },
+      include: { account: true },
     });
-    const byCode = new Map(accounts.map((account) => [account.code, account]));
+    const byRole = new Map(mappings.map((mapping) => [mapping.role, mapping.account]));
 
     return POSTING_ACCOUNT_REQUIREMENTS.map((requirement) => {
-      const account = byCode.get(requirement.code);
+      const account = byRole.get(requirement.role);
       const status = !account
-        ? 'MISSING'
+        ? 'UNMAPPED'
         : !account.isActive
           ? 'INACTIVE'
           : !account.isPosting
@@ -106,7 +104,55 @@ export class FinanceService {
             : account.accountType !== requirement.accountType
               ? 'WRONG_TYPE'
               : 'READY';
-      return { ...requirement, status };
+      return {
+        ...requirement,
+        accountId: account?.id ?? null,
+        accountCode: account?.code ?? null,
+        accountName: account?.name ?? null,
+        status,
+      };
+    });
+  }
+
+  async setPostingAccount(context: TenantContext, role: string, dto: SetPostingAccountDto) {
+    const requirement = postingAccountRequirement(role);
+    if (!requirement) {
+      throw new BadRequestException('Unknown finance posting role.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const account = await tx.chartAccount.findFirst({
+        where: { id: dto.accountId, tenantId: context.tenantId },
+      });
+      if (!account || !account.isActive || !account.isPosting) {
+        throw new BadRequestException('Choose an active posting account in this workspace.');
+      }
+      if (account.accountType !== requirement.accountType) {
+        throw new BadRequestException(`${requirement.name} requires a ${requirement.accountType} account.`);
+      }
+
+      const previous = await tx.financePostingAccountMapping.findUnique({
+        where: { tenantId_role: { tenantId: context.tenantId, role } },
+      });
+      const mapping = await tx.financePostingAccountMapping.upsert({
+        where: { tenantId_role: { tenantId: context.tenantId, role } },
+        create: { tenantId: context.tenantId, role, accountId: account.id },
+        update: { accountId: account.id },
+        include: { account: true },
+      });
+      if (previous?.accountId !== account.id) {
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'FINANCE_POSTING_ACCOUNT_MAPPED',
+            entityType: 'FinancePostingAccountMapping',
+            entityId: `${context.tenantId}:${role}`,
+            metadata: { role, previousAccountId: previous?.accountId ?? null, accountId: account.id },
+          },
+        });
+      }
+      return mapping;
     });
   }
 
@@ -883,29 +929,26 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, invoice.invoiceDate, tx);
-    const receivablesAccount = await this.findPostingAccountByCode(
+    const receivablesAccount = await this.findPostingAccount(
       context,
-      '1100',
-      'Accounts receivable account 1100 is required before invoice posting.',
+      'ACCOUNTS_RECEIVABLE',
       tx,
     );
-    const revenueAccount = await this.findPostingAccountByCode(
+    const revenueAccount = await this.findPostingAccount(
       context,
-      '4000',
-      'Sales revenue account 4000 is required before invoice posting.',
+      'SALES_REVENUE',
       tx,
     );
     const vatPayableAccount =
       invoice.taxTotalMinor > 0
-        ? await this.findPostingAccountByCode(
+        ? await this.findPostingAccount(
             context,
-            '2100',
-            'VAT payable account 2100 is required before posting taxed invoices.',
+            'TAX_PAYABLE',
             tx,
           )
         : undefined;
 
-    // MVP automatic postings use fixed setup account codes until tenant-configurable posting rules land.
+    // Automatic postings use the tenant's configured account for each ledger role.
     const lines = [
       {
         tenantId: context.tenantId,
@@ -978,16 +1021,14 @@ export class FinanceService {
     const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
     const cashBankAccount = payment.bankAccountId
       ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
-      : await this.findPostingAccountByCode(
+      : await this.findPostingAccount(
           context,
-          '1000',
-          'Cash or bank account 1000 is required before posting payments without a bank account.',
+          'CASH_BANK',
           tx,
         );
-    const receivablesAccount = await this.findPostingAccountByCode(
+    const receivablesAccount = await this.findPostingAccount(
       context,
-      '1100',
-      'Accounts receivable account 1100 is required before customer payment posting.',
+      'ACCOUNTS_RECEIVABLE',
       tx,
     );
 
@@ -1050,24 +1091,21 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, creditNote.creditNoteDate, tx);
-    const salesReturnsAccount = await this.findPostingAccountByCode(
+    const salesReturnsAccount = await this.findPostingAccount(
       context,
-      '4100',
-      'Sales returns account 4100 is required before credit note posting.',
+      'SALES_RETURNS',
       tx,
     );
-    const receivablesAccount = await this.findPostingAccountByCode(
+    const receivablesAccount = await this.findPostingAccount(
       context,
-      '1100',
-      'Accounts receivable account 1100 is required before credit note posting.',
+      'ACCOUNTS_RECEIVABLE',
       tx,
     );
     const vatPayableAccount =
       creditNote.taxTotalMinor > 0
-        ? await this.findPostingAccountByCode(
+        ? await this.findPostingAccount(
             context,
-            '2100',
-            'VAT payable account 2100 is required before posting taxed credit notes.',
+            'TAX_PAYABLE',
             tx,
           )
         : undefined;
@@ -1143,24 +1181,21 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, bill.billDate, tx);
-    const purchasesAccount = await this.findPostingAccountByCode(
+    const purchasesAccount = await this.findPostingAccount(
       context,
-      '5000',
-      'Purchases or expense account 5000 is required before supplier bill posting.',
+      'PURCHASES_EXPENSE',
       tx,
     );
-    const accountsPayableAccount = await this.findPostingAccountByCode(
+    const accountsPayableAccount = await this.findPostingAccount(
       context,
-      '2000',
-      'Accounts payable account 2000 is required before supplier bill posting.',
+      'ACCOUNTS_PAYABLE',
       tx,
     );
     const inputVatAccount =
       bill.taxTotalMinor > 0
-        ? await this.findPostingAccountByCode(
+        ? await this.findPostingAccount(
             context,
-            '1200',
-            'Input VAT account 1200 is required before posting taxed supplier bills.',
+            'INPUT_TAX',
             tx,
           )
         : undefined;
@@ -1236,18 +1271,16 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
-    const accountsPayableAccount = await this.findPostingAccountByCode(
+    const accountsPayableAccount = await this.findPostingAccount(
       context,
-      '2000',
-      'Accounts payable account 2000 is required before supplier payment posting.',
+      'ACCOUNTS_PAYABLE',
       tx,
     );
     const cashBankAccount = payment.bankAccountId
       ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
-      : await this.findPostingAccountByCode(
+      : await this.findPostingAccount(
           context,
-          '1000',
-          'Cash or bank account 1000 is required before posting payments without a bank account.',
+          'CASH_BANK',
           tx,
         );
 
@@ -1371,29 +1404,24 @@ export class FinanceService {
     return period;
   }
 
-  private async findPostingAccountByCode(
+  private async findPostingAccount(
     context: TenantContext,
-    code: string,
-    message: string,
+    role: PostingAccountRole,
     tx: Prisma.TransactionClient,
   ) {
-    const requirement = postingAccountRequirement(code);
-    const account = await tx.chartAccount.findFirst({
-      where: {
-        tenantId: context.tenantId,
-        code,
-        isActive: true,
-        isPosting: true,
-      },
+    const requirement = postingAccountRequirement(role)!;
+    const mapping = await tx.financePostingAccountMapping.findUnique({
+      where: { tenantId_role: { tenantId: context.tenantId, role } },
+      include: { account: true },
     });
-
-    if (!account) {
-      throw new BadRequestException(message);
+    const account = mapping?.account;
+    if (!account || account.tenantId !== context.tenantId || !account.isActive || !account.isPosting) {
+      throw new BadRequestException(`Configure ${requirement.name} in Finance setup before posting.`);
     }
 
-    if (requirement && account.accountType !== requirement.accountType) {
+    if (account.accountType !== requirement.accountType) {
       throw new BadRequestException(
-        `Account ${code} must have type ${requirement.accountType} before posting.`,
+        `${requirement.name} must use a ${requirement.accountType} account before posting.`,
       );
     }
 

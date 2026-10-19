@@ -497,6 +497,7 @@ model Tenant {
   productUnitConversions      ProductUnitConversion[]
   partners                    Partner[]
   chartAccounts               ChartAccount[]
+  financePostingAccountMappings FinancePostingAccountMapping[]
   accountingPeriods           AccountingPeriod[]
   journals                    Journal[]
   journalLines                JournalLine[]
@@ -934,13 +935,28 @@ model ChartAccount {
   children     ChartAccount[] @relation("ChartAccountParent")
   bankAccounts BankAccount[]
   journalLines JournalLine[]
+  postingMappings FinancePostingAccountMapping[]
   isPosting    Boolean        @default(true)
   isActive     Boolean        @default(true)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
   @@unique([tenantId, code])
+  @@unique([tenantId, id])
   @@index([tenantId, accountType, isActive])
+}
+
+model FinancePostingAccountMapping {
+  tenantId  String
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  role      String
+  accountId String
+  account   ChartAccount @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@id([tenantId, role])
+  @@index([tenantId, accountId])
 }
 
 model AccountingPeriod {

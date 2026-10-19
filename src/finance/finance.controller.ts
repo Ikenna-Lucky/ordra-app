@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -11,6 +11,7 @@ import { LedgerReportQueryDto } from './dto/ledger-report-query.dto';
 import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
+import { SetPostingAccountDto } from './dto/set-posting-account.dto';
 import { FinanceService } from './finance.service';
 
 @UseGuards(AccessGuard)
@@ -22,6 +23,16 @@ export class FinanceController {
   @RequirePermission('master_data.read')
   listPostingAccountReadiness(@Req() request: Request) {
     return this.finance.listPostingAccountReadiness(tenantContextFromRequest(request));
+  }
+
+  @Put('setup/posting-accounts/:role')
+  @RequirePermission('finance.ledger.manage')
+  setPostingAccount(
+    @Req() request: Request,
+    @Param('role') role: string,
+    @Body() dto: SetPostingAccountDto,
+  ) {
+    return this.finance.setPostingAccount(tenantContextFromRequest(request), role, dto);
   }
 
   @Get('periods')
