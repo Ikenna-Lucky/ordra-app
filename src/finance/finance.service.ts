@@ -1325,11 +1325,15 @@ export class FinanceService {
     journalDate: Date,
     tx: Prisma.TransactionClient,
   ) {
+    // Period form dates are UTC calendar dates. Include the entire end date,
+    // including generated documents whose journalDate contains a time.
+    const accountingDay = new Date(journalDate);
+    accountingDay.setUTCHours(0, 0, 0, 0);
     const period = await tx.accountingPeriod.findFirst({
       where: {
         tenantId: context.tenantId,
         periodStart: { lte: journalDate },
-        periodEnd: { gte: journalDate },
+        periodEnd: { gte: accountingDay },
         status: { in: [AccountingPeriodStatus.OPEN, AccountingPeriodStatus.REOPENED] },
       },
     });
@@ -1727,6 +1731,7 @@ export class FinanceService {
       period: true,
       postedByUser: { select: { id: true, email: true, displayName: true } },
       reversalOfJournal: true,
+      reversals: { select: { id: true, reference: true } },
       lines: { include: { account: true, partner: true, product: true } },
     };
   }

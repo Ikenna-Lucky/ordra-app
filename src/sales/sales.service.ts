@@ -73,6 +73,10 @@ export class SalesService {
         branch: true,
         warehouse: true,
         lines: { include: { product: true, unit: true, taxCode: true } },
+        dispatches: {
+          include: { lines: { include: { product: true } } },
+          orderBy: { postedAt: 'desc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
