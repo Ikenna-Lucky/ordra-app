@@ -36,10 +36,6 @@ export class CreatePurchaseOrderLineDto {
 }
 
 export class CreatePurchaseOrderDto {
-  @IsString()
-  @MaxLength(80)
-  reference!: string;
-
   @IsUUID()
   supplierId!: string;
 

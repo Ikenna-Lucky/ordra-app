@@ -7,6 +7,7 @@ import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
+import { UpdateDocumentSequenceDto } from './dto/update-document-sequence.dto';
 import { UpdateTenantMarketSettingsDto } from './dto/update-tenant-market-settings.dto';
 import { UpdateWarehouseDto } from './dto/update-warehouse.dto';
 import { TenantsService } from './tenants.service';
@@ -56,6 +57,24 @@ export class TenantsController {
     @Body() dto: UpdateTenantMarketSettingsDto,
   ) {
     return this.tenants.updateMarketSettings(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('current/document-sequences')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  listDocumentSequences(@Req() request: Request) {
+    return this.tenants.listDocumentSequences(tenantContextFromRequest(request));
+  }
+
+  @Patch('current/document-sequences/:documentType')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  updateDocumentSequence(
+    @Req() request: Request,
+    @Param('documentType') documentType: string,
+    @Body() dto: UpdateDocumentSequenceDto,
+  ) {
+    return this.tenants.updateDocumentSequence(tenantContextFromRequest(request), documentType, dto);
   }
 
   @Post('current/branches')

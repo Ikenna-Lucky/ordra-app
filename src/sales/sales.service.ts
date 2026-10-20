@@ -23,6 +23,7 @@ import {
   StockReservationStatus,
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
+import { nextDocumentReference } from '../common/document-sequences';
 import { documentLocalizationSnapshot } from '../common/document-localization';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
@@ -1245,7 +1246,7 @@ export class SalesService {
       const order = await tx.salesOrder.create({
         data: {
           tenantId: context.tenantId,
-          reference: dto.reference.toUpperCase(),
+          reference: await nextDocumentReference(tx, context.tenantId, 'SALES_ORDER'),
           customerId: dto.customerId,
           branchId: dto.branchId,
           warehouseId: dto.warehouseId,
@@ -1909,7 +1910,7 @@ export class SalesService {
       const invoice = await tx.invoice.create({
         data: {
           tenantId: context.tenantId,
-          reference: dto.reference.toUpperCase(),
+          reference: await nextDocumentReference(tx, context.tenantId, 'INVOICE'),
           customerId: dispatch.salesOrder.customerId,
           salesOrderId: dispatch.salesOrderId,
           dispatchId: dispatch.id,

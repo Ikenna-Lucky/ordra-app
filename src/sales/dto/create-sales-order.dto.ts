@@ -42,10 +42,6 @@ export class CreateSalesOrderLineDto {
 }
 
 export class CreateSalesOrderDto {
-  @IsString()
-  @MaxLength(80)
-  reference!: string;
-
   @IsUUID()
   customerId!: string;
 

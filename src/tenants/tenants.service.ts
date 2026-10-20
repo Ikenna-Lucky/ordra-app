@@ -1,6 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { BackgroundJobStatus, EmailDispatchStatus, Prisma } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
+import {
+  DOCUMENT_SEQUENCE_DEFAULT_PREFIX,
+  DOCUMENT_SEQUENCE_TYPES,
+  DocumentSequenceType,
+  formatDocumentReference,
+} from '../common/document-sequences';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -14,6 +20,7 @@ import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
+import { UpdateDocumentSequenceDto } from './dto/update-document-sequence.dto';
 import { UpdateTenantMarketSettingsDto } from './dto/update-tenant-market-settings.dto';
 import { UpdateWarehouseDto } from './dto/update-warehouse.dto';
 
@@ -60,6 +67,16 @@ export class TenantsService {
             },
           },
         },
+      });
+
+      await tx.documentSequence.createMany({
+        data: DOCUMENT_SEQUENCE_TYPES.map((documentType) => ({
+          tenantId: tenant.id,
+          documentType,
+          prefix: DOCUMENT_SEQUENCE_DEFAULT_PREFIX[documentType],
+          padding: 6,
+          nextValue: 1,
+        })),
       });
 
       const branch = await tx.branch.create({
@@ -301,6 +318,79 @@ export class TenantsService {
         this.jsonStringArray(profile.paymentProvidersJson),
       ),
     }));
+  }
+
+  async listDocumentSequences(context: TenantContext) {
+    const rows = await this.prisma.documentSequence.findMany({
+      where: { tenantId: context.tenantId },
+    });
+    return DOCUMENT_SEQUENCE_TYPES.map((documentType) => {
+      const row = rows.find((item) => item.documentType === documentType);
+      const prefix = row?.prefix ?? DOCUMENT_SEQUENCE_DEFAULT_PREFIX[documentType];
+      const padding = row?.padding ?? 6;
+      const nextValue = row?.nextValue ?? 1;
+      return {
+        documentType,
+        prefix,
+        padding,
+        nextValue,
+        nextReference: formatDocumentReference(prefix, padding, nextValue),
+      };
+    });
+  }
+
+  async updateDocumentSequence(
+    context: TenantContext,
+    documentType: string,
+    dto: UpdateDocumentSequenceDto,
+  ) {
+    if (!DOCUMENT_SEQUENCE_TYPES.includes(documentType as DocumentSequenceType)) {
+      throw new BadRequestException('Unsupported document sequence type.');
+    }
+    const kind = documentType as DocumentSequenceType;
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.documentSequence.upsert({
+        where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
+        create: {
+          tenantId: context.tenantId,
+          documentType: kind,
+          prefix: DOCUMENT_SEQUENCE_DEFAULT_PREFIX[kind],
+        },
+        update: {},
+      });
+      if (dto.nextValue !== undefined && dto.nextValue < current.nextValue) {
+        throw new BadRequestException('The next number cannot be reduced.');
+      }
+      const updated = await tx.documentSequence.update({
+        where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
+        data: {
+          prefix: dto.prefix ?? current.prefix,
+          padding: dto.padding ?? current.padding,
+          ...(dto.nextValue !== undefined ? { nextValue: dto.nextValue } : {}),
+        },
+      });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.userId,
+          action: 'DOCUMENT_SEQUENCE_UPDATED',
+          entityType: 'DocumentSequence',
+          entityId: kind,
+          metadata: {
+            documentType: kind,
+            before: { prefix: current.prefix, padding: current.padding, nextValue: current.nextValue },
+            after: { prefix: updated.prefix, padding: updated.padding, nextValue: updated.nextValue },
+          },
+        },
+      });
+      return {
+        documentType: kind,
+        prefix: updated.prefix,
+        padding: updated.padding,
+        nextValue: updated.nextValue,
+        nextReference: formatDocumentReference(updated.prefix, updated.padding, updated.nextValue),
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async updateMarketSettings(context: TenantContext, dto: UpdateTenantMarketSettingsDto) {

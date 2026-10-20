@@ -1,10 +1,6 @@
-import { IsISO8601, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsISO8601, IsOptional } from 'class-validator';
 
 export class GenerateInvoiceDto {
-  @IsString()
-  @MaxLength(80)
-  reference!: string;
-
   @IsOptional()
   @IsISO8601()
   invoiceDate?: string;

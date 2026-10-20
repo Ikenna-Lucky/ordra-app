@@ -485,6 +485,7 @@ model Tenant {
   countryCode                 String                        @default("NG")
   baseCurrency                String                        @default("NGN")
   marketSettings              TenantMarketSettings?
+  documentSequences           DocumentSequence[]
   createdAt                   DateTime                      @default(now())
   updatedAt                   DateTime                      @updatedAt
   branches                    Branch[]
@@ -602,6 +603,19 @@ model TenantMarketSettings {
   @@index([tenantId, countryCode])
   @@index([marketProfileId])
   @@index([baseCurrency])
+}
+
+model DocumentSequence {
+  tenantId     String
+  documentType String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  prefix       String
+  padding      Int      @default(6)
+  nextValue    Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@id([tenantId, documentType])
 }
 
 model Branch {

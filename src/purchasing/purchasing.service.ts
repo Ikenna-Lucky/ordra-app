@@ -12,6 +12,7 @@ import {
   StockMovementType,
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
+import { nextDocumentReference } from '../common/document-sequences';
 import { isEarlierAccountingDate } from '../common/accounting-date';
 import { PrismaService } from '../database/prisma.service';
 import { FinanceService } from '../finance/finance.service';
@@ -554,7 +555,7 @@ export class PurchasingService {
       const order = await tx.purchaseOrder.create({
         data: {
           tenantId: context.tenantId,
-          reference: dto.reference.toUpperCase(),
+          reference: await nextDocumentReference(tx, context.tenantId, 'PURCHASE_ORDER'),
           supplierId: dto.supplierId,
           branchId: dto.branchId,
           warehouseId: dto.warehouseId,
@@ -924,7 +925,6 @@ export class PurchasingService {
     receiptId: string,
     dto: GenerateSupplierBillDto,
   ) {
-    const reference = dto.reference.toUpperCase();
     const billDate = dto.billDate ? new Date(dto.billDate) : new Date();
 
     return this.prisma.$transaction(
@@ -956,19 +956,6 @@ export class PurchasingService {
 
         if (duplicateReceiptBill) {
           throw new BadRequestException('This purchase receipt already has a supplier bill.');
-        }
-
-        const duplicateReference = await tx.supplierBill.findUnique({
-          where: {
-            tenantId_reference: {
-              tenantId: context.tenantId,
-              reference,
-            },
-          },
-        });
-
-        if (duplicateReference) {
-          throw new BadRequestException('Supplier bill reference already exists for this tenant.');
         }
 
         const dueDate = dto.dueDate
@@ -1032,7 +1019,7 @@ export class PurchasingService {
         const bill = await tx.supplierBill.create({
           data: {
             tenantId: context.tenantId,
-            reference,
+            reference: await nextDocumentReference(tx, context.tenantId, 'SUPPLIER_BILL'),
             supplierInvoiceReference: dto.supplierInvoiceReference,
             supplierId: receipt.purchaseOrder.supplierId,
             purchaseOrderId: receipt.purchaseOrderId,
