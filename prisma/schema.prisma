@@ -775,6 +775,7 @@ model AuditEvent {
   createdAt  DateTime @default(now())
 
   @@index([tenantId, entityType, entityId])
+  @@index([tenantId, action, createdAt])
   @@index([tenantId, createdAt])
 }
 

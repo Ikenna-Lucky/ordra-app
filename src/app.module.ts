@@ -4,6 +4,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { AccessModule } from './access/access.module';
 import { AuthModule } from './auth/auth.module';
 import { AuditModule } from './audit/audit.module';
+import { AuditEventsModule } from './audit/audit-events.module';
 import { appConfigValidation } from './config/app-config.validation';
 import { DatabaseModule } from './database/database.module';
 import { DocumentRendersModule } from './document-renders/document-renders.module';
@@ -71,6 +72,7 @@ import { WorkersModule } from './workers/workers.module';
     PlatformOperationsModule,
     ReportsModule,
     AuditModule,
+    AuditEventsModule,
     IdempotencyModule,
     WorkersModule,
   ],
