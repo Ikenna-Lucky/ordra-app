@@ -41,6 +41,13 @@ export class TenantsController {
     return this.tenants.getMarketSettings(tenantContextFromRequest(request));
   }
 
+  @Get('current/market-profiles')
+  @UseGuards(AccessGuard)
+  @RequirePermission('tenant.structure.manage')
+  listMarketProfiles() {
+    return this.tenants.listMarketProfiles();
+  }
+
   @Patch('current/market-settings')
   @UseGuards(AccessGuard)
   @RequirePermission('tenant.structure.manage')

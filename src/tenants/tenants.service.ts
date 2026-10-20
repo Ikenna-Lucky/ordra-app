@@ -273,6 +273,36 @@ export class TenantsService {
     return this.marketSettingsResponse(settings);
   }
 
+  async listMarketProfiles() {
+    const profiles = await this.prisma.marketProfile.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+      select: {
+        code: true,
+        name: true,
+        countryCode: true,
+        defaultCurrency: true,
+        defaultTimezone: true,
+        defaultLocale: true,
+        taxLabel: true,
+        paymentProvidersJson: true,
+      },
+    });
+
+    return profiles.map((profile) => ({
+      code: profile.code,
+      name: profile.name,
+      countryCode: profile.countryCode,
+      defaultCurrency: profile.defaultCurrency,
+      defaultTimezone: profile.defaultTimezone,
+      defaultLocale: profile.defaultLocale,
+      taxLabel: profile.taxLabel,
+      paymentProviders: this.normalizedProviderCodes(
+        this.jsonStringArray(profile.paymentProvidersJson),
+      ),
+    }));
+  }
+
   async updateMarketSettings(context: TenantContext, dto: UpdateTenantMarketSettingsDto) {
     const result = await this.prisma.$transaction(async (tx) => {
       const current = await tx.tenantMarketSettings.findUnique({
@@ -293,8 +323,13 @@ export class TenantsService {
         ? await this.resolveMarketProfileByCode(tx, dto.marketCode)
         : tenant.marketProfile ?? current?.marketProfile ?? (await this.resolveMarketProfileByCode(tx, tenant.countryCode));
 
+      const currentMarketCode = tenant.marketProfile?.code ?? current?.marketProfile?.code ?? tenant.countryCode;
+      const switchingMarket = market.code !== currentMarketCode;
+
       const enabledPaymentProviders = this.normalizedProviderCodes(
-        dto.enabledPaymentProviders ?? this.jsonStringArray(current?.enabledPaymentProvidersJson) ?? this.jsonStringArray(market.paymentProvidersJson),
+        dto.enabledPaymentProviders ??
+          (switchingMarket ? null : this.jsonStringArray(current?.enabledPaymentProvidersJson)) ??
+          this.jsonStringArray(market.paymentProvidersJson),
       );
       const marketSupportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(market.supportedCurrenciesJson));
       const marketPaymentProviders = this.normalizedProviderCodes(this.jsonStringArray(market.paymentProvidersJson));
@@ -315,26 +350,51 @@ export class TenantsService {
         throw new BadRequestException('This tenant can only enable its base currency for now.');
       }
 
+      const nextCountryCode = dto.countryCode ?? (switchingMarket ? market.countryCode : current?.countryCode ?? market.countryCode);
+      if (
+        switchingMarket ||
+        baseCurrency !== tenant.baseCurrency ||
+        nextCountryCode !== tenant.countryCode
+      ) {
+        const recordCounts = await Promise.all([
+          tx.product.count({ where: { tenantId: context.tenantId } }),
+          tx.priceList.count({ where: { tenantId: context.tenantId } }),
+          tx.taxCode.count({ where: { tenantId: context.tenantId } }),
+          tx.accountingPeriod.count({ where: { tenantId: context.tenantId } }),
+          tx.stockBalance.count({ where: { tenantId: context.tenantId } }),
+          tx.salesOrder.count({ where: { tenantId: context.tenantId } }),
+          tx.purchaseOrder.count({ where: { tenantId: context.tenantId } }),
+          tx.invoice.count({ where: { tenantId: context.tenantId } }),
+          tx.supplierBill.count({ where: { tenantId: context.tenantId } }),
+          tx.journal.count({ where: { tenantId: context.tenantId } }),
+          tx.bankAccount.count({ where: { tenantId: context.tenantId } }),
+        ]);
+        if (recordCounts.some((count) => count > 0)) {
+          throw new BadRequestException(
+            'Market, country and base currency cannot be changed after operational records exist. Use a controlled data migration instead.',
+          );
+        }
+      }
+
       const updated = await tx.tenantMarketSettings.upsert({
         where: { tenantId: context.tenantId },
         update: {
           marketProfileId: market.id,
-          countryCode: dto.countryCode ?? current?.countryCode ?? market.countryCode,
+          countryCode: nextCountryCode,
           baseCurrency,
-          timezone: dto.timezone ?? current?.timezone ?? market.defaultTimezone,
-          locale: dto.locale ?? current?.locale ?? market.defaultLocale,
-          taxLabel: dto.taxLabel ?? current?.taxLabel ?? market.taxLabel,
+          timezone: dto.timezone ?? (switchingMarket ? market.defaultTimezone : current?.timezone ?? market.defaultTimezone),
+          locale: dto.locale ?? (switchingMarket ? market.defaultLocale : current?.locale ?? market.defaultLocale),
+          taxLabel: dto.taxLabel ?? (switchingMarket ? market.taxLabel : current?.taxLabel ?? market.taxLabel),
           supportedCurrenciesJson: tenantSupportedCurrencies,
           enabledPaymentProvidersJson: enabledPaymentProviders,
           invoiceComplianceJson:
             this.inputJsonObject(dto.invoiceCompliance) ??
-            this.jsonObject(current?.invoiceComplianceJson) ??
-            this.jsonObject(market.invoiceComplianceJson),
+            this.jsonObject(switchingMarket ? market.invoiceComplianceJson : current?.invoiceComplianceJson),
         },
         create: {
           tenantId: context.tenantId,
           marketProfileId: market.id,
-          countryCode: dto.countryCode ?? market.countryCode,
+          countryCode: nextCountryCode,
           baseCurrency,
           timezone: dto.timezone ?? market.defaultTimezone,
           locale: dto.locale ?? market.defaultLocale,
