@@ -1,19 +1,29 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { BackgroundJobType, ExportJobStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { RequestExportDto } from './dto/request-export.dto';
+import { ListExportJobsQueryDto } from './dto/list-export-jobs-query.dto';
 
 @Injectable()
 export class ExportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  listExportJobs(context: TenantContext) {
-    return this.prisma.exportJob.findMany({
-      where: { tenantId: context.tenantId },
-      include: this.exportJobInclude(),
-      orderBy: { createdAt: 'desc' },
-    });
+  async listExportJobs(context: TenantContext, query: ListExportJobsQueryDto) {
+    const where = { tenantId: context.tenantId };
+    const pagination = paginationFromQuery({ page: query.page, pageSize: query.pageSize ?? 20 });
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.exportJob.findMany({
+        where,
+        include: this.exportJobInclude(),
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.exportJob.count({ where }),
+    ]);
+    return paginatedResponse(items, pagination, total);
   }
 
   async getExportJob(context: TenantContext, exportJobId: string) {
@@ -38,7 +48,7 @@ export class ExportsService {
     const filtersJson = this.sanitizeFilters(dto.filters);
 
     return this.prisma.$transaction(async (tx) => {
-      // Export records are queued now; a worker will later render files and attach StoredFile metadata.
+      // The current worker writes a job manifest; tenant-record export is not implemented yet.
       const backgroundJob = await tx.backgroundJob.create({
         data: {
           tenantId: context.tenantId,

@@ -6,11 +6,12 @@ import { StorageModule } from '../storage/storage.module';
 import { WorkersModule } from '../workers/workers.module';
 import { ExportsController } from './exports.controller';
 import { ExportWorkerService } from './export-worker.service';
+import { ExportRunnerService } from './export-runner.service';
 import { ExportsService } from './exports.service';
 
 @Module({
   imports: [DatabaseModule, AuthModule, AccessModule, WorkersModule, StorageModule],
   controllers: [ExportsController],
-  providers: [ExportsService, ExportWorkerService],
+  providers: [ExportsService, ExportWorkerService, ExportRunnerService],
 })
 export class ExportsModule {}

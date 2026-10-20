@@ -1,8 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { createHash } from 'crypto';
 import {
   CreateDownloadUrlInput,
   CreateDownloadUrlResult,
@@ -39,7 +38,7 @@ export class StorageService {
       return this.createSignedS3DownloadUrl(input);
     }
 
-    return this.createPlaceholderDownloadUrl(input);
+    throw new ServiceUnavailableException('File storage is not configured for downloads.');
   }
 
   async putObject(input: PutObjectInput): Promise<PutObjectResult> {
@@ -60,18 +59,17 @@ export class StorageService {
     };
   }
 
-  private createPlaceholderDownloadUrl(input: CreateDownloadUrlInput): CreateDownloadUrlResult {
-    const token = this.placeholderDownloadToken(input.storageKey, input.expiresAt);
-
-    return {
-      downloadUrl: `ordra://stored-files/${encodeURIComponent(input.storageKey)}?token=${token}`,
-      provider: 'placeholder',
-    };
-  }
-
   private async createSignedS3DownloadUrl(
     input: CreateDownloadUrlInput,
   ): Promise<CreateDownloadUrlResult> {
+    try {
+      await this.requiredS3Client().send(new HeadObjectCommand({
+        Bucket: this.requiredS3Bucket(),
+        Key: input.storageKey,
+      }));
+    } catch {
+      throw new ServiceUnavailableException('The stored file is not available for download.');
+    }
     const command = new GetObjectCommand({
       Bucket: this.requiredS3Bucket(),
       Key: input.storageKey,
@@ -99,10 +97,6 @@ export class StorageService {
         Metadata: input.checksum ? { sha256: input.checksum } : undefined,
       }),
     );
-  }
-
-  private placeholderDownloadToken(storageKey: string, expiresAt: Date) {
-    return createHash('sha256').update(`${storageKey}:${expiresAt.toISOString()}`).digest('hex');
   }
 
   private requiredS3Client() {

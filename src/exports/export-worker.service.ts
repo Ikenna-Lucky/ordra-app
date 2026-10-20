@@ -109,6 +109,10 @@ export class ExportWorkerService implements OnModuleInit {
       checksum,
     });
 
+    if (!storageResult.persisted) {
+      throw new Error('Export storage is not configured. The export file was not saved.');
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const storedFile = await tx.storedFile.upsert({
         where: { storageKey },
@@ -228,7 +232,7 @@ export class ExportWorkerService implements OnModuleInit {
       generatedAt: generatedAt.toISOString(),
       expiresAt: expiresAt.toISOString(),
       storageStatus: 'METADATA_ONLY',
-      note: 'This placeholder reserves the export artifact contract until object storage is configured.',
+      note: 'This artifact contains job metadata only. It does not contain tenant records or stored file contents.',
     };
   }
 

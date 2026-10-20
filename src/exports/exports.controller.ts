@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { RequestExportDto } from './dto/request-export.dto';
+import { ListExportJobsQueryDto } from './dto/list-export-jobs-query.dto';
 import { ExportsService } from './exports.service';
 
 @UseGuards(AccessGuard)
@@ -13,8 +14,8 @@ export class ExportsController {
 
   @Get()
   @RequirePermission('exports.manage')
-  listExportJobs(@Req() request: Request) {
-    return this.exportsService.listExportJobs(tenantContextFromRequest(request));
+  listExportJobs(@Req() request: Request, @Query() query: ListExportJobsQueryDto) {
+    return this.exportsService.listExportJobs(tenantContextFromRequest(request), query);
   }
 
   @Get(':exportJobId')

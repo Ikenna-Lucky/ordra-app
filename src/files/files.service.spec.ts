@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { StoredFileVisibility } from '@prisma/client';
 import { FilesService } from './files.service';
 
@@ -7,6 +7,11 @@ describe('FilesService', () => {
     const prisma = {
       storedFile: {
         findFirst: jest.fn().mockResolvedValue(storedFile()),
+      },
+      membership: {
+        findFirst: jest.fn().mockResolvedValue({
+          roles: [{ role: { tenantId: 'tenant_1', permissions: [{ permission: { key: 'exports.manage' } }] } }],
+        }),
       },
       auditEvent: {
         create: jest.fn().mockResolvedValue({ id: 'audit_1' }),
@@ -21,7 +26,7 @@ describe('FilesService', () => {
     const service = new FilesService(prisma as never, storage as never);
 
     const result = await service.createDownloadUrl(
-      { tenantId: 'tenant_1', userId: 'user_1' },
+      { tenantId: 'tenant_1', userId: 'user_1', membershipId: 'membership_1' },
       'file_1',
     );
 
@@ -34,8 +39,10 @@ describe('FilesService', () => {
         exportJobs: {
           select: {
             id: true,
+            tenantId: true,
             status: true,
             expiresAt: true,
+            job: { select: { resultJson: true } },
           },
         },
       },
@@ -93,6 +100,22 @@ describe('FilesService', () => {
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();
   });
 
+  it('requires export permission in addition to file read access', async () => {
+    const prisma = {
+      storedFile: { findFirst: jest.fn().mockResolvedValue(storedFile()) },
+      membership: { findFirst: jest.fn().mockResolvedValue({ roles: [] }) },
+      auditEvent: { create: jest.fn() },
+    };
+    const storage = { createDownloadUrl: jest.fn() };
+    const service = new FilesService(prisma as never, storage as never);
+
+    await expect(service.createDownloadUrl({
+      tenantId: 'tenant_1', userId: 'user_1', membershipId: 'membership_1',
+    }, 'file_1')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+    expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+  });
+
   it('rejects expired export files', async () => {
     const prisma = {
       storedFile: {
@@ -101,8 +124,10 @@ describe('FilesService', () => {
             exportJobs: [
               {
                 id: 'export_1',
+                tenantId: 'tenant_1',
                 status: 'COMPLETED',
                 expiresAt: new Date('2020-01-01T00:00:00.000Z'),
+                job: { resultJson: { persisted: true } },
               },
             ],
           }),
@@ -119,6 +144,29 @@ describe('FilesService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a completed export whose artifact was never persisted', async () => {
+    const prisma = {
+      storedFile: {
+        findFirst: jest.fn().mockResolvedValue(storedFile({
+          exportJobs: [{
+            id: 'export_1',
+            tenantId: 'tenant_1',
+            status: 'COMPLETED',
+            expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+            job: { resultJson: { persisted: false } },
+          }],
+        })),
+      },
+      auditEvent: { create: jest.fn() },
+    };
+    const storage = { createDownloadUrl: jest.fn() };
+    const service = new FilesService(prisma as never, storage as never);
+
+    await expect(service.createDownloadUrl({ tenantId: 'tenant_1', userId: 'user_1' }, 'file_1'))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(storage.createDownloadUrl).not.toHaveBeenCalled();
   });
 });
 
@@ -138,8 +186,10 @@ function storedFile(overrides: Partial<StoredFileFixture> = {}): StoredFileFixtu
     exportJobs: [
       {
         id: 'export_1',
+        tenantId: 'tenant_1',
         status: 'COMPLETED',
         expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+        job: { resultJson: { persisted: true } },
       },
     ],
     ...overrides,
@@ -160,7 +210,9 @@ type StoredFileFixture = {
   updatedAt: Date;
   exportJobs: Array<{
     id: string;
+    tenantId: string;
     status: string;
     expiresAt: Date | null;
+    job: { resultJson: { persisted: boolean } };
   }>;
 };

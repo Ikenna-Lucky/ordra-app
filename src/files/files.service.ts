@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, StoredFileVisibility } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -23,8 +23,10 @@ export class FilesService {
         exportJobs: {
           select: {
             id: true,
+            tenantId: true,
             status: true,
             expiresAt: true,
+            job: { select: { resultJson: true } },
           },
         },
       },
@@ -35,6 +37,10 @@ export class FilesService {
     }
 
     this.assertFileIsDownloadable(file);
+
+    if (file.visibility === StoredFileVisibility.EXPORT) {
+      await this.assertExportPermission(context);
+    }
 
     const expiresAt = this.addMinutes(new Date(), this.downloadUrlTtlMinutes);
     const download = await this.storage.createDownloadUrl({
@@ -78,8 +84,10 @@ export class FilesService {
         exportJobs: {
           select: {
             id: true;
+            tenantId: true;
             status: true;
             expiresAt: true;
+            job: { select: { resultJson: true } };
           };
         };
       };
@@ -89,12 +97,48 @@ export class FilesService {
       const now = new Date();
       const exportLinks = file.exportJobs;
       const hasUnexpiredExport = exportLinks.some(
-        (exportJob) => !exportJob.expiresAt || exportJob.expiresAt > now,
+        (exportJob) =>
+          exportJob.tenantId === file.tenantId &&
+          exportJob.status === 'COMPLETED' &&
+          this.persistedExportArtifact(exportJob.job.resultJson) &&
+          (!exportJob.expiresAt || exportJob.expiresAt > now),
       );
 
-      if (exportLinks.length > 0 && !hasUnexpiredExport) {
-        throw new BadRequestException('Export file has expired and cannot be downloaded.');
+      if (!hasUnexpiredExport) {
+        throw new BadRequestException('Export file is unavailable or has expired.');
       }
+    }
+  }
+
+  private persistedExportArtifact(result: Prisma.JsonValue | null) {
+    return !!result && typeof result === 'object' && !Array.isArray(result) && result.persisted === true;
+  }
+
+  private async assertExportPermission(context: TenantContext) {
+    const membership = context.membershipId
+      ? await this.prisma.membership.findFirst({
+          where: { id: context.membershipId, tenantId: context.tenantId, status: 'ACTIVE' },
+          select: {
+            roles: {
+              select: {
+                role: {
+                  select: {
+                    tenantId: true,
+                    permissions: { select: { permission: { select: { key: true } } } },
+                  },
+                },
+              },
+            },
+          },
+        })
+      : null;
+    const allowed = membership?.roles.some(({ role }) =>
+      role.tenantId === context.tenantId && role.permissions.some(({ permission }) =>
+        permission.key === 'exports.manage' || permission.key === 'operations.data_export.manage',
+      ),
+    );
+    if (!allowed) {
+      throw new ForbiddenException('Export permission is required to download this file.');
     }
   }
 

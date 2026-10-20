@@ -57,7 +57,7 @@ describe('ExportWorkerService', () => {
       prisma as never,
       { registerHandler: jest.fn() } as never,
       {
-        putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }),
+        putObject: jest.fn().mockResolvedValue({ provider: 's3_compatible', persisted: true }),
       } as never,
     );
 
@@ -136,8 +136,8 @@ describe('ExportWorkerService', () => {
     expect(result.storageKey).toBe('tenants/tenant_1/exports/export_1.json');
     expect(typeof result.sizeBytes).toBe('number');
     expect(typeof result.checksum).toBe('string');
-    expect(result.storageProvider).toBe('placeholder');
-    expect(result.persisted).toBe(false);
+    expect(result.storageProvider).toBe('s3_compatible');
+    expect(result.persisted).toBe(true);
     expect(typeof result.expiresAt).toBe('string');
   });
 
@@ -182,6 +182,35 @@ describe('ExportWorkerService', () => {
 
     expect(tx.storedFile.upsert).not.toHaveBeenCalled();
     expect(tx.exportJob.update).not.toHaveBeenCalled();
+  });
+
+  it('marks an export failed when storage did not persist the artifact', async () => {
+    const tx = {
+      exportJob: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'export_1', tenantId: 'tenant_1', exportType: ExportType.TENANT_EXPORT,
+          subject: 'Tenant data export', filtersJson: {}, status: ExportJobStatus.QUEUED, file: null,
+        }),
+        update: jest.fn(),
+      },
+      storedFile: { upsert: jest.fn() },
+    };
+    const prisma = {
+      $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
+      exportJob: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      auditEvent: { create: jest.fn() },
+    };
+    const service = new ExportWorkerService(
+      prisma as never,
+      { registerHandler: jest.fn() } as never,
+      { putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }) } as never,
+    );
+
+    await expect(service.processExportJob(backgroundJob())).rejects.toThrow('not configured');
+    expect(tx.storedFile.upsert).not.toHaveBeenCalled();
+    expect(prisma.exportJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { status: ExportJobStatus.FAILED },
+    }));
   });
 
   it('marks the tenant export job failed when materialization fails', async () => {
