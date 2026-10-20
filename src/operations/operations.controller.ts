@@ -1,8 +1,11 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
+import { ExportType } from '@prisma/client';
 import { AccessGuard } from '../access/access.guard';
 import { AllowSubscriptionPaymentAction } from '../common/decorators/allow-subscription-payment-action.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { ListExportJobsQueryDto } from '../exports/dto/list-export-jobs-query.dto';
+import { ExportsService } from '../exports/exports.service';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BackgroundJobQueryDto } from './dto/background-job-query.dto';
 import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.dto';
@@ -14,7 +17,7 @@ import { OperationsService } from './operations.service';
 @UseGuards(AccessGuard)
 @Controller('operations')
 export class OperationsController {
-  constructor(private readonly operations: OperationsService) {}
+  constructor(private readonly operations: OperationsService, private readonly exportsService: ExportsService) {}
 
   @Get('usage-summary')
   @RequirePermission('operations.usage.read')
@@ -70,6 +73,14 @@ export class OperationsController {
   @RequirePermission('operations.data_export.manage')
   requestTenantExport(@Req() request: Request, @Body() dto: RequestTenantExportDto) {
     return this.operations.requestTenantExport(tenantContextFromRequest(request), dto);
+  }
+
+  @Get('tenant-export-jobs')
+  @RequirePermission('operations.data_export.manage')
+  listTenantExportJobs(@Req() request: Request, @Query() query: ListExportJobsQueryDto) {
+    return this.exportsService.listExportJobs(
+      tenantContextFromRequest(request), query, ExportType.TENANT_EXPORT,
+    );
   }
 
   @Get('support-access/grants')

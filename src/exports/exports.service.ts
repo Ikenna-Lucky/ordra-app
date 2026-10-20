@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BackgroundJobType, ExportJobStatus, Prisma } from '@prisma/client';
+import { BackgroundJobType, ExportJobStatus, ExportType, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -10,8 +10,8 @@ import { ListExportJobsQueryDto } from './dto/list-export-jobs-query.dto';
 export class ExportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listExportJobs(context: TenantContext, query: ListExportJobsQueryDto) {
-    const where = { tenantId: context.tenantId };
+  async listExportJobs(context: TenantContext, query: ListExportJobsQueryDto, exportType?: ExportType) {
+    const where = { tenantId: context.tenantId, ...(exportType ? { exportType } : {}) };
     const pagination = paginationFromQuery({ page: query.page, pageSize: query.pageSize ?? 20 });
     const [items, total] = await this.prisma.$transaction([
       this.prisma.exportJob.findMany({
