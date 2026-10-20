@@ -7,11 +7,12 @@ import {
   StoredFileVisibility,
 } from '@prisma/client';
 import { ExportWorkerService } from './export-worker.service';
+import { Readable } from 'stream';
 
 describe('ExportWorkerService', () => {
   it('registers the export handler on module init', () => {
     const workers = { registerHandler: jest.fn() };
-    const service = new ExportWorkerService({} as never, workers as never, {} as never);
+    const service = new ExportWorkerService({} as never, workers as never, {} as never, {} as never);
 
     service.onModuleInit();
 
@@ -57,8 +58,10 @@ describe('ExportWorkerService', () => {
       prisma as never,
       { registerHandler: jest.fn() } as never,
       {
+        assertPersistentStorageConfigured: jest.fn(),
         putObject: jest.fn().mockResolvedValue({ provider: 's3_compatible', persisted: true }),
       } as never,
+      stubTenantRecords() as never,
     );
 
     const result = await service.processExportJob(job);
@@ -170,7 +173,8 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
-      { putObject: jest.fn() } as never,
+      { assertPersistentStorageConfigured: jest.fn(), putObject: jest.fn() } as never,
+      {} as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).resolves.toEqual({
@@ -203,7 +207,8 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
-      { putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }) } as never,
+      { assertPersistentStorageConfigured: jest.fn(), putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }) } as never,
+      stubTenantRecords() as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).rejects.toThrow('not configured');
@@ -231,7 +236,8 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
-      { putObject: jest.fn() } as never,
+      { assertPersistentStorageConfigured: jest.fn(), putObject: jest.fn() } as never,
+      {} as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).rejects.toThrow(
@@ -262,6 +268,16 @@ describe('ExportWorkerService', () => {
     });
   });
 });
+
+function stubTenantRecords() {
+  return {
+    create: jest.fn().mockResolvedValue({
+      path: 'records.json', sizeBytes: 2, checksum: 'hash', counts: {},
+      createReadStream: () => Readable.from('{}'),
+      dispose: jest.fn().mockResolvedValue(undefined),
+    }),
+  };
+}
 
 function backgroundJob(overrides: Partial<BackgroundJob> = {}): BackgroundJob {
   return {

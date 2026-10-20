@@ -306,7 +306,7 @@ describe('OperationsService', () => {
         {
           reason: '  Customer requested portability copy  ',
           includeFiles: false,
-          scope: { modules: ['sales', 'finance'] },
+          scope: {},
         },
       ),
     ).resolves.toBe(exportJob);
@@ -318,9 +318,9 @@ describe('OperationsService', () => {
         createdByUserId: 'user_1',
         payloadJson: {
           exportType: ExportType.TENANT_EXPORT,
-          subject: 'Tenant data export',
+          subject: 'Tenant business records export',
           includeFiles: false,
-          scope: { modules: ['sales', 'finance'] },
+          scope: {},
         },
       },
     });
@@ -328,10 +328,10 @@ describe('OperationsService', () => {
       data: {
         tenantId: 'tenant_1',
         exportType: ExportType.TENANT_EXPORT,
-        subject: 'Tenant data export',
+        subject: 'Tenant business records export',
         filtersJson: {
           includeFiles: false,
-          scope: { modules: ['sales', 'finance'] },
+          scope: {},
         },
         status: ExportJobStatus.QUEUED,
         jobId: 'job_1',
@@ -349,10 +349,20 @@ describe('OperationsService', () => {
           backgroundJobId: 'job_1',
           includeFiles: false,
           reason: 'Customer requested portability copy',
-          scope: { modules: ['sales', 'finance'] },
+          scope: {},
         },
       },
     });
+  });
+
+  it('rejects tenant export options that the worker cannot fulfill', () => {
+    const service = new OperationsService({} as never, {} as never);
+    expect(() => service.requestTenantExport(
+      { tenantId: 'tenant_1', userId: 'user_1' }, { includeFiles: true },
+    )).toThrow('Stored file contents are not supported');
+    expect(() => service.requestTenantExport(
+      { tenantId: 'tenant_1', userId: 'user_1' }, { scope: { modules: ['sales'] } },
+    )).toThrow('Custom export scopes are not supported');
   });
 
   it('revokes only a tenant-owned active support access grant', async () => {

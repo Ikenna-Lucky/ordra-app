@@ -59,6 +59,12 @@ export class StorageService {
     };
   }
 
+  assertPersistentStorageConfigured() {
+    if (this.provider !== 's3_compatible' || !this.s3Client || !this.s3Bucket) {
+      throw new ServiceUnavailableException('Export storage is not configured.');
+    }
+  }
+
   private async createSignedS3DownloadUrl(
     input: CreateDownloadUrlInput,
   ): Promise<CreateDownloadUrlResult> {
@@ -93,6 +99,7 @@ export class StorageService {
         Bucket: this.requiredS3Bucket(),
         Key: input.storageKey,
         Body: input.body,
+        ContentLength: input.contentLength,
         ContentType: input.mimeType,
         Metadata: input.checksum ? { sha256: input.checksum } : undefined,
       }),

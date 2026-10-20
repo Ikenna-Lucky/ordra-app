@@ -558,9 +558,15 @@ export class OperationsService {
   }
 
   requestTenantExport(context: TenantContext, dto: RequestTenantExportDto) {
+    if (dto.includeFiles === true) {
+      throw new BadRequestException('Stored file contents are not supported by tenant business-record exports.');
+    }
+    if (dto.scope && Object.keys(dto.scope).length > 0) {
+      throw new BadRequestException('Custom export scopes are not supported. Request all business records.');
+    }
     const reason = dto.reason?.trim() || undefined;
-    const scopeJson = this.sanitizeJson(dto.scope ?? {});
-    const includeFiles = dto.includeFiles ?? true;
+    const scopeJson = this.sanitizeJson({});
+    const includeFiles = false;
 
     return this.prisma.$transaction(async (tx) => {
       // The worker must still enforce tenant scope when it materializes this queued export.
@@ -571,7 +577,7 @@ export class OperationsService {
           createdByUserId: context.userId,
           payloadJson: {
             exportType: ExportType.TENANT_EXPORT,
-            subject: 'Tenant data export',
+            subject: 'Tenant business records export',
             includeFiles,
             scope: scopeJson,
           },
@@ -582,7 +588,7 @@ export class OperationsService {
         data: {
           tenantId: context.tenantId,
           exportType: ExportType.TENANT_EXPORT,
-          subject: 'Tenant data export',
+          subject: 'Tenant business records export',
           filtersJson: {
             includeFiles,
             scope: scopeJson,

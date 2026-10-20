@@ -1,3 +1,5 @@
+import { Readable } from 'stream';
+
 export type StorageProvider = 'placeholder' | 's3_compatible';
 
 export type CreateDownloadUrlInput = {
@@ -14,7 +16,8 @@ export type CreateDownloadUrlResult = {
 
 export type PutObjectInput = {
   storageKey: string;
-  body: string | Buffer;
+  body: string | Buffer | Readable;
+  contentLength?: number;
   mimeType: string;
   checksum?: string;
 };

@@ -206,7 +206,7 @@ npm run start:dev
 - `GET /api/email-dispatches` lists tenant email dispatch jobs.
 - `GET /api/email-dispatches/:emailDispatchId` returns one tenant email dispatch job.
 - `POST /api/email-dispatches` queues a tenant email dispatch job for later worker processing.
-- `GET /api/exports` lists tenant export jobs with their background job and file metadata.
+- `GET /api/exports` lists paginated tenant export jobs with their background job and file metadata.
 - `GET /api/exports/:exportJobId` returns one tenant export job.
 - `POST /api/exports` queues a tenant export job for later worker processing.
 - `GET /api/notifications` lists the current user's tenant notifications.
@@ -220,7 +220,8 @@ npm run start:dev
 - `GET /api/operations/usage-summary` returns tenant usage, workload and storage counters.
 - `GET /api/operations/subscription/current` returns the current tenant subscription and plan.
 - `GET /api/operations/subscription/invoices` lists tenant platform subscription invoices.
-- `POST /api/operations/tenant-export` queues a tenant data export request for later worker processing.
+- `POST /api/operations/tenant-export` queues an all-business-records JSON export.
+- `GET /api/operations/tenant-export-jobs` lists paginated tenant business-record export jobs for data-export managers.
 - `GET /api/operations/support-access/grants` lists tenant-approved support access grants.
 - `POST /api/operations/support-access/grants` records a time-bound tenant support access approval.
 - `POST /api/operations/support-access/grants/:grantId/revoke` revokes an active support access approval.
@@ -242,3 +243,9 @@ Authorization: Bearer <access token>
 ```
 
 The bootstrap provisioning endpoint is intentionally open for local setup. Production onboarding should put a platform-admin or invite-controlled gate in front of it.
+
+## Tenant business-record exports
+
+`POST /api/operations/tenant-export` exports the tenant profile and the explicitly reviewed ERP business tables in `src/exports/tenant-records-export.service.ts`. Each table is read in ID order with tenant filtering inside one repeatable-read database transaction. The JSON includes table counts and encodes decimal values as strings. A completed job provides a short-lived download URL through private S3-compatible storage; the worker fails if persistence fails. `includeFiles: true` and nonempty custom `scope` are rejected because those options are not implemented.
+
+This is a portable **business-record extract**, not a database backup or restore package. It excludes authentication, role and permission state, audit and platform records, stored file contents, and restore instructions. Other `/api/exports` types still generate metadata-only manifests. The export has a 512 MB artifact limit and a five-minute snapshot transaction limit; exceeding either fails the job without publishing a partial file. Configure persistent private storage and its lifecycle policy before offering exports. Validate downloaded content in an isolated environment before relying on this path for production data portability.

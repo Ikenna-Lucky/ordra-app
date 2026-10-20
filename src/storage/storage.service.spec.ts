@@ -1,4 +1,5 @@
-import { S3Client } from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { Readable } from 'stream';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { StorageService } from './storage.service';
@@ -10,6 +11,8 @@ describe('StorageService', () => {
 
   it('does not offer a placeholder as a downloadable file', async () => {
     const service = new StorageService(config({}));
+
+    expect(() => service.assertPersistentStorageConfigured()).toThrow('not configured');
 
     await expect(service.createDownloadUrl({
       storageKey: 'tenants/tenant_1/exports/export_1.json',
@@ -72,6 +75,29 @@ describe('StorageService', () => {
     });
 
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends streamed exports with an explicit content length', async () => {
+    const send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never);
+    const service = new StorageService(config({
+      STORAGE_PROVIDER: 's3_compatible',
+      STORAGE_S3_ENDPOINT: 'https://example-account.r2.cloudflarestorage.com',
+      STORAGE_S3_BUCKET: 'ordra-test-files',
+      STORAGE_ACCESS_KEY_ID: 'test-access-key',
+      STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
+    }));
+    const body = Readable.from('{"ok":true}');
+
+    await service.putObject({
+      storageKey: 'tenants/tenant_1/exports/export_1.json',
+      body, contentLength: 11, mimeType: 'application/json',
+    });
+
+    const command = send.mock.calls[0]?.[0];
+    expect(command).toBeInstanceOf(PutObjectCommand);
+    if (!(command instanceof PutObjectCommand)) throw new Error('Expected PutObjectCommand.');
+    expect(command.input.Body).toBe(body);
+    expect(command.input.ContentLength).toBe(11);
   });
 
   it('does not issue a signed URL when the object is absent', async () => {

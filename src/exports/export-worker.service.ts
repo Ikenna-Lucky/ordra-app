@@ -3,6 +3,7 @@ import {
   BackgroundJob,
   BackgroundJobType,
   ExportJobStatus,
+  ExportType,
   Prisma,
   StoredFileVisibility,
 } from '@prisma/client';
@@ -10,6 +11,7 @@ import { createHash } from 'crypto';
 import { PrismaService } from '../database/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { WorkersService } from '../workers/workers.service';
+import { TenantRecordsExportService } from './tenant-records-export.service';
 
 @Injectable()
 export class ExportWorkerService implements OnModuleInit {
@@ -19,6 +21,7 @@ export class ExportWorkerService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly workers: WorkersService,
     private readonly storage: StorageService,
+    private readonly tenantRecords: TenantRecordsExportService,
   ) {}
 
   onModuleInit() {
@@ -93,21 +96,42 @@ export class ExportWorkerService implements OnModuleInit {
     }
 
     const exportJob = claim.exportJob;
+    this.storage.assertPersistentStorageConfigured();
     const now = new Date();
     const expiresAt = this.addDays(now, this.exportExpiryDays);
-    const artifact = this.buildExportArtifact(job, exportJob, now, expiresAt);
-    const body = JSON.stringify(artifact, null, 2);
-    const checksum = createHash('sha256').update(body).digest('hex');
+    const isTenantRecords = exportJob.exportType === ExportType.TENANT_EXPORT;
+    const filters = this.jsonObject(exportJob.filtersJson);
+    if (isTenantRecords && (filters.includeFiles === true ||
+      (filters.scope && typeof filters.scope === 'object' &&
+        !Array.isArray(filters.scope) && Object.keys(filters.scope).length > 0))) {
+      throw new Error('This tenant export supports all business records only; file contents and custom scopes are not supported.');
+    }
+    const records = isTenantRecords
+      ? await this.tenantRecords.create(tenantId, exportJob.id, now)
+      : null;
+    const body = records ? records.createReadStream() : JSON.stringify(this.buildExportArtifact(job, exportJob, now, expiresAt), null, 2);
+    const checksum = records?.checksum ?? createHash('sha256').update(body as string).digest('hex');
     const storageKey = `tenants/${tenantId}/exports/${exportJob.id}.json`;
     const fileName = this.exportFileName(exportJob);
-    const sizeBytes = Buffer.byteLength(body, 'utf8');
+    const sizeBytes = records?.sizeBytes ?? Buffer.byteLength(body as string, 'utf8');
 
-    const storageResult = await this.storage.putObject({
-      storageKey,
-      body,
-      mimeType: 'application/json',
-      checksum,
-    });
+    let storageResult;
+    try {
+      storageResult = await this.storage.putObject({
+        storageKey, body, contentLength: sizeBytes,
+        mimeType: 'application/json', checksum,
+      });
+    } finally {
+      if (records && typeof body !== 'string') {
+        if (!body.closed) {
+          await new Promise<void>((resolve) => {
+            body.once('close', resolve);
+            body.destroy();
+          });
+        }
+        await records.dispose();
+      }
+    }
 
     if (!storageResult.persisted) {
       throw new Error('Export storage is not configured. The export file was not saved.');
@@ -159,6 +183,8 @@ export class ExportWorkerService implements OnModuleInit {
             sizeBytes,
             checksum,
             storageProvider: storageResult.provider,
+            artifactKind: isTenantRecords ? 'TENANT_BUSINESS_RECORDS' : 'EXPORT_ARTIFACT_PLACEHOLDER',
+            counts: records?.counts ?? {},
             expiresAt: expiresAt.toISOString(),
           },
         },
@@ -172,6 +198,7 @@ export class ExportWorkerService implements OnModuleInit {
         checksum,
         storageProvider: storageResult.provider,
         persisted: storageResult.persisted,
+        artifactKind: isTenantRecords ? 'TENANT_BUSINESS_RECORDS' : 'EXPORT_ARTIFACT_PLACEHOLDER',
         expiresAt: expiresAt.toISOString(),
       };
     });
