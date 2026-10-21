@@ -71,7 +71,7 @@ residency. Record any customer-specific residency requirements before onboarding
 
 Create a **Web Service** from `Ikenna-Lucky/ordra-app` after this code is committed
 and pushed. Set the service region
-to Frankfurt, health check path to `/api/health`, and these commands:
+to Frankfurt, health check path to `/api/health/live`, and these commands:
 
 | Field | Value |
 | --- | --- |
@@ -101,7 +101,12 @@ from the named service and must not be committed:
 
 Render supplies `PORT`; do not set it manually. `REDIS_URL` is not required by
 the current API. Save the Render service's HTTPS URL for Vercel. Check that
-`https://<render-service>/api/health` returns `status: ok` after deployment.
+`https://<render-service>/api/health/live` returns `status: ok` after deployment.
+Check `/api/health` once to confirm that the API can query Neon too. If using
+UptimeRobot, monitor `/api/health/live`, which does not query the database on
+every ping. The API still establishes a database connection on startup, so
+monitor Neon's compute usage; a keep-awake monitor is not a database backup or
+an availability guarantee.
 To generate the provisioning token locally in PowerShell, run:
 
 ```powershell

@@ -5,6 +5,14 @@ import { PrismaService } from '../database/prisma.service';
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Get('live')
+  live() {
+    return {
+      status: 'ok',
+      service: 'ordra-api',
+    };
+  }
+
   @Get()
   async check() {
     await this.prisma.$queryRaw`SELECT 1`;
