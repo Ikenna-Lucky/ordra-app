@@ -9,6 +9,14 @@ if ($uri.Scheme -notin @('postgresql', 'postgres') -or
     $neonUrl -notmatch '(?:\?|&)sslmode=require(?:&|$)') {
   throw 'Expected a Neon PostgreSQL URL with sslmode=require. No migration was run.'
 }
+if ($uri.Host -match '-pooler\.') {
+  throw 'Expected the direct Neon URL, not the pooled URL. No migration was run.'
+}
+
+if ($neonUrl -notmatch '(?:\?|&)connect_timeout=') {
+  $separator = if ($neonUrl.Contains('?')) { '&' } else { '?' }
+  $neonUrl += "${separator}connect_timeout=20"
+}
 
 Write-Host "Target host: $($uri.Host)"
 Write-Host "Target database: $($uri.AbsolutePath.TrimStart('/'))"

@@ -46,26 +46,36 @@ residency. Record any customer-specific residency requirements before onboarding
    **direct** Neon URL at the hidden prompt, check the displayed host/database,
    and type `PREPARE`. The script temporarily supplies `DATABASE_URL`, runs
    `npx prisma migrate deploy` and `npm run prisma:seed`, then removes the URL
-   from its process environment. Never run `prisma migrate dev` on this database, and
+   from its process environment. It allows extra connection time for a sleeping
+   Neon compute and rejects pooled URLs. Never run `prisma migrate dev` on this database, and
    never run the demo seed. The production seed creates market profiles,
    permissions and a zero-price Invited Beta plan.
 5. Before later schema releases, take a verified backup and run the same migration
    command manually. Paid Render web services can instead use a pre-deploy command.
 
-## 3. Cloudflare R2: create private file storage
+## 3. Neon Object Storage: create private file storage
 
-1. In Cloudflare Dashboard, open **R2 Object Storage** and create a bucket named
-   `ordra-live-files` (or another unique name). Choose **Standard** storage.
-   Keep public access disabled. A Western Europe location hint may reduce latency
-   to the Frankfurt API; a hint does not guarantee jurisdictional residency.
-2. Under R2 **Manage API Tokens**, create an S3 API token with **Object Read &
-   Write**, limited to this bucket. Save the Access Key ID and Secret Access Key
-   in your password manager; the secret is shown once.
-3. Copy the S3 endpoint shown by Cloudflare. It normally has the form
-   `https://<account-id>.r2.cloudflarestorage.com`. An EU-jurisdiction bucket
-   uses a different endpoint; copy the exact one shown for your bucket.
-4. Enter the endpoint, bucket, Access Key ID and Secret Access Key into Render's
-   environment settings using the names below. Do not expose the bucket publicly.
+Neon Object Storage and Cloudflare R2 both provide S3-compatible file storage.
+Ordra's current storage adapter uses PutObject, HeadObject and presigned GetObject,
+which Neon supports. For this first live deployment, use Neon storage so there is
+one fewer account to configure. This choice still needs a live upload and signed
+download test before business exports are relied on.
+
+1. In the Neon project, select the production branch, open **Object storage**,
+   select **New bucket**, name it `ordra-live-files`, and choose **private** access.
+   Do not choose `public_read`: exports can contain business records.
+2. Create a branch-scoped storage credential with read and write scopes for
+   server-side use. In the Neon Console, note the branch's S3 endpoint and region;
+   save the credential's `token_id` (S3 Access Key ID) and
+   `s3_secret_access_key` (S3 Secret Access Key) privately. Do not send them in chat.
+3. Enter the exact endpoint, region, bucket name and keys into Render's
+   environment settings using the names below. Do not assume the S3 signing
+   region is the same text as the database region; use the value Neon provides.
+
+Neon Free currently includes 5 GB of Object Storage per project. Cloudflare R2
+Standard currently includes 10 GB-month per month and is an option later if
+Ordra needs more file space or an independent storage provider. Neither object
+store is, by itself, a backup of the PostgreSQL database.
 
 ## 4. Render: deploy `ordra-app`
 
@@ -92,11 +102,11 @@ from the named service and must not be committed:
 | `CORS_ALLOWED_ORIGINS` | `https://ordra-erp.vercel.app` |
 | `TENANT_PROVISIONING_TOKEN` | Unique random secret of at least 32 characters |
 | `STORAGE_PROVIDER` | `s3_compatible` |
-| `STORAGE_S3_ENDPOINT` | Cloudflare R2 S3 endpoint |
-| `STORAGE_S3_REGION` | `auto` |
-| `STORAGE_S3_BUCKET` | The private R2 bucket name |
-| `STORAGE_ACCESS_KEY_ID` | Bucket-scoped R2 Access Key ID |
-| `STORAGE_SECRET_ACCESS_KEY` | Bucket-scoped R2 Secret Access Key |
+| `STORAGE_S3_ENDPOINT` | Neon production branch S3 endpoint |
+| `STORAGE_S3_REGION` | Exact S3 region Neon provides (for example, `us-east-2`) |
+| `STORAGE_S3_BUCKET` | `ordra-live-files` private bucket |
+| `STORAGE_ACCESS_KEY_ID` | Neon storage credential `token_id` |
+| `STORAGE_SECRET_ACCESS_KEY` | Neon storage credential `s3_secret_access_key` |
 | `PAYMENT_GATEWAY_PROVIDER` | `disabled` until billing is separately configured and tested |
 
 Render supplies `PORT`; do not set it manually. `REDIS_URL` is not required by
@@ -159,7 +169,7 @@ into Render's `CORS_ALLOWED_ORIGINS`, then redeploy Render if it changed.
 
 ## Secret handling
 
-Never paste the Neon URL, R2 keys, or provisioning token into chat, GitHub,
+Never paste the Neon URL, storage keys, or provisioning token into chat, GitHub,
 `ordra-web`, `.env.example`, screenshots, issue bodies, or Vercel public variables.
 Render's environment settings are the intended runtime location for these values.
 Local `.env` is ignored by Git and is only for local development.
