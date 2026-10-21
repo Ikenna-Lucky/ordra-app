@@ -38,6 +38,15 @@ import { WorkersModule } from './workers/workers.module';
     LoggerModule.forRoot({
       pinoHttp: {
         level: process.env.LOG_LEVEL ?? 'info',
+        redact: {
+          paths: [
+            'req.headers.authorization',
+            'req.headers.cookie',
+            'req.headers["x-ordra-provisioning-token"]',
+            'res.headers["set-cookie"]',
+          ],
+          censor: '[REDACTED]',
+        },
         transport:
           process.env.NODE_ENV === 'development'
             ? {

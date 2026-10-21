@@ -1,6 +1,6 @@
 # Ordra API
 
-Backend API for Ordra, a Nigeria-first multi-tenant ERP.
+Backend API for Ordra, a multi-tenant ERP designed for multiple markets.
 
 ## Current Scope
 
@@ -74,12 +74,15 @@ copy .env.example .env
 docker compose up -d
 npm run prisma:generate
 npm run prisma:migrate
+npm run prisma:seed
 npm run start:dev
 ```
 
+For an invite-only cloud test, follow [LIVE_DEPLOYMENT.md](LIVE_DEPLOYMENT.md).
+
 ## Early API Surface
 
-- `POST /api/tenants/provision` provisions a new tenant with its first admin and `adminPassword`.
+- `POST /api/tenants/provision` provisions an approved tenant with its first admin and invited-beta access; production requires the private `x-ordra-provisioning-token` header.
 - `POST /api/auth/login` signs in an active tenant member.
 - `GET /api/auth/me` returns the current bearer-session context.
 - `POST /api/auth/logout` revokes the current session.

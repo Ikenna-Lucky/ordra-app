@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BackgroundJobStatus, EmailDispatchStatus, Prisma } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BackgroundJobStatus, EmailDispatchStatus, PlatformPlanStatus, Prisma, TenantSubscriptionStatus } from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import {
   DOCUMENT_SEQUENCE_DEFAULT_PREFIX,
@@ -14,6 +14,7 @@ import {
   tenantCurrencyPolicy,
 } from '../common/currency-policy';
 import { taxCompliancePolicy } from '../common/tax-compliance-policy';
+import { INVITED_BETA_PLAN_CODE } from '../common/invited-beta-plan';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
@@ -33,6 +34,10 @@ export class TenantsService {
   ) {}
 
   async provisionTenant(dto: ProvisionTenantDto) {
+    const adminEmail = dto.adminEmail.toLowerCase();
+    if (await this.prisma.user.findUnique({ where: { email: adminEmail }, select: { id: true } })) {
+      throw new ConflictException('This administrator email already belongs to an account.');
+    }
     const passwordHash = await this.passwords.hashPassword(dto.adminPassword);
 
     const result = await this.prisma.$transaction(async (tx) => {
@@ -69,6 +74,26 @@ export class TenantsService {
         },
       });
 
+      const betaPlan = await tx.platformPlan.findUnique({
+        where: { code: INVITED_BETA_PLAN_CODE },
+        select: { id: true, status: true },
+      });
+      if (!betaPlan || betaPlan.status !== PlatformPlanStatus.ACTIVE) {
+        throw new ServiceUnavailableException('Workspace provisioning is not configured.');
+      }
+      const periodStart = new Date();
+      const periodEnd = new Date(periodStart);
+      periodEnd.setUTCFullYear(periodEnd.getUTCFullYear() + 1);
+      const subscription = await tx.tenantSubscription.create({
+        data: {
+          tenantId: tenant.id,
+          platformPlanId: betaPlan.id,
+          status: TenantSubscriptionStatus.ACTIVE,
+          currentPeriodStart: periodStart,
+          currentPeriodEnd: periodEnd,
+        },
+      });
+
       await tx.documentSequence.createMany({
         data: DOCUMENT_SEQUENCE_TYPES.map((documentType) => ({
           tenantId: tenant.id,
@@ -96,11 +121,9 @@ export class TenantsService {
         },
       });
 
-      const admin = await tx.user.upsert({
-        where: { email: dto.adminEmail.toLowerCase() },
-        update: { displayName: dto.adminDisplayName, passwordHash },
-        create: {
-          email: dto.adminEmail.toLowerCase(),
+      const admin = await tx.user.create({
+        data: {
+          email: adminEmail,
           displayName: dto.adminDisplayName,
           passwordHash,
         },
@@ -161,10 +184,17 @@ export class TenantsService {
         },
       });
 
-      return { tenant, branch, warehouse, admin, adminRole, membership };
+      return { tenant, branch, warehouse, admin, adminRole, membership, subscription };
     });
 
-    return result;
+    return {
+      ...result,
+      admin: {
+        id: result.admin.id,
+        email: result.admin.email,
+        displayName: result.admin.displayName,
+      },
+    };
   }
 
   async getStructure(context: TenantContext) {

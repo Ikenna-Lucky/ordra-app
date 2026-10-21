@@ -6,6 +6,8 @@ const appConfigSchema = z
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().url(),
     REDIS_URL: z.string().url().optional(),
+    CORS_ALLOWED_ORIGINS: z.string().optional(),
+    TENANT_PROVISIONING_TOKEN: z.string().min(32).optional(),
     STORAGE_PROVIDER: z.enum(['placeholder', 's3_compatible']).default('placeholder'),
     STORAGE_S3_ENDPOINT: z.string().url().optional(),
     STORAGE_S3_REGION: z.string().min(1).optional(),
@@ -25,6 +27,37 @@ const appConfigSchema = z
       .default('info'),
   })
   .superRefine((config, context) => {
+    if (config.NODE_ENV === 'production') {
+      if (!config.CORS_ALLOWED_ORIGINS?.trim()) {
+        context.addIssue({
+          code: 'custom',
+          path: ['CORS_ALLOWED_ORIGINS'],
+          message: 'CORS_ALLOWED_ORIGINS is required in production.',
+        });
+      }
+      if (!config.TENANT_PROVISIONING_TOKEN) {
+        context.addIssue({
+          code: 'custom',
+          path: ['TENANT_PROVISIONING_TOKEN'],
+          message: 'TENANT_PROVISIONING_TOKEN is required in production.',
+        });
+      }
+      for (const origin of (config.CORS_ALLOWED_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean)) {
+        try {
+          const parsed = new URL(origin);
+          if (parsed.protocol !== 'https:' || parsed.origin !== origin) {
+            throw new Error('Origin must be an HTTPS origin.');
+          }
+        } catch {
+          context.addIssue({
+            code: 'custom',
+            path: ['CORS_ALLOWED_ORIGINS'],
+            message: 'Production browser origins must be exact HTTPS origins, without paths or trailing slashes.',
+          });
+        }
+      }
+    }
+
     if (config.STORAGE_PROVIDER !== 's3_compatible') {
       return;
     }

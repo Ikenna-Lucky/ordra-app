@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, timingSafeEqual } from 'crypto';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
@@ -14,10 +16,23 @@ import { TenantsService } from './tenants.service';
 
 @Controller('tenants')
 export class TenantsController {
-  constructor(private readonly tenants: TenantsService) {}
+  constructor(private readonly tenants: TenantsService, private readonly config: ConfigService) {}
 
   @Post('provision')
-  provisionTenant(@Body() dto: ProvisionTenantDto) {
+  provisionTenant(
+    @Body() dto: ProvisionTenantDto,
+    @Headers('x-ordra-provisioning-token') suppliedToken?: string,
+  ) {
+    const expectedToken = this.config.get<string>('TENANT_PROVISIONING_TOKEN');
+    if (expectedToken) {
+      const suppliedHash = createHash('sha256').update(suppliedToken ?? '').digest();
+      const expectedHash = createHash('sha256').update(expectedToken).digest();
+      if (!timingSafeEqual(suppliedHash, expectedHash)) {
+        throw new UnauthorizedException('Workspace provisioning is unavailable.');
+      }
+    } else if (this.config.get<string>('NODE_ENV') === 'production') {
+      throw new UnauthorizedException('Workspace provisioning is unavailable.');
+    }
     return this.tenants.provisionTenant(dto);
   }
 

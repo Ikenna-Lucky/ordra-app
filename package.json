@@ -2,7 +2,10 @@
   "name": "ordra-api",
   "version": "0.1.0",
   "private": true,
-  "description": "Ordra Nigeria-first ERP backend API",
+  "description": "Ordra multi-tenant ERP backend API",
+  "engines": {
+    "node": ">=24 <25"
+  },
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
