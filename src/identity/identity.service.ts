@@ -232,7 +232,15 @@ export class IdentityService {
 }
 
 const memberInclude = {
-  user: true,
+  user: {
+    select: {
+      id: true,
+      email: true,
+      displayName: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  },
   roles: { include: { role: true } },
   branchScopes: { include: { branch: true } },
   warehouseScopes: { include: { warehouse: true } },

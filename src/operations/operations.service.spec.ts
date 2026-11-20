@@ -357,12 +357,18 @@ describe('OperationsService', () => {
 
   it('rejects tenant export options that the worker cannot fulfill', () => {
     const service = new OperationsService({} as never, {} as never);
-    expect(() => service.requestTenantExport(
-      { tenantId: 'tenant_1', userId: 'user_1' }, { includeFiles: true },
-    )).toThrow('Stored file contents are not supported');
-    expect(() => service.requestTenantExport(
-      { tenantId: 'tenant_1', userId: 'user_1' }, { scope: { modules: ['sales'] } },
-    )).toThrow('Custom export scopes are not supported');
+    expect(() =>
+      service.requestTenantExport(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        { includeFiles: true },
+      ),
+    ).toThrow('Stored file contents are not supported');
+    expect(() =>
+      service.requestTenantExport(
+        { tenantId: 'tenant_1', userId: 'user_1' },
+        { scope: { modules: ['sales'] } },
+      ),
+    ).toThrow('Custom export scopes are not supported');
   });
 
   it('revokes only a tenant-owned active support access grant', async () => {
@@ -584,10 +590,7 @@ describe('OperationsService', () => {
       currencyCode: 'NGN',
       reference: 'ORDRA-INV-001',
       marketCode: 'NG',
-      enabledPaymentProviders: [
-        PlatformPaymentProvider.PAYSTACK,
-        PlatformPaymentProvider.STRIPE,
-      ],
+      enabledPaymentProviders: [PlatformPaymentProvider.PAYSTACK, PlatformPaymentProvider.STRIPE],
       metadata: {
         tenantId: 'tenant_1',
         tenantSlug: 'tenant-one',
@@ -884,10 +887,7 @@ function platformInvoiceFixture(overrides: Record<string, unknown> = {}) {
       slug: 'tenant-one',
       marketProfile: {
         code: 'NG',
-        paymentProvidersJson: [
-          PlatformPaymentProvider.PAYSTACK,
-          PlatformPaymentProvider.STRIPE,
-        ],
+        paymentProvidersJson: [PlatformPaymentProvider.PAYSTACK, PlatformPaymentProvider.STRIPE],
       },
       marketSettings: null,
       memberships: [

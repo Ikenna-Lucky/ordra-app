@@ -1,4 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, StoredFileVisibility } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -111,7 +116,9 @@ export class FilesService {
   }
 
   private persistedExportArtifact(result: Prisma.JsonValue | null) {
-    return !!result && typeof result === 'object' && !Array.isArray(result) && result.persisted === true;
+    return (
+      !!result && typeof result === 'object' && !Array.isArray(result) && result.persisted === true
+    );
   }
 
   private async assertExportPermission(context: TenantContext) {
@@ -132,10 +139,14 @@ export class FilesService {
           },
         })
       : null;
-    const allowed = membership?.roles.some(({ role }) =>
-      role.tenantId === context.tenantId && role.permissions.some(({ permission }) =>
-        permission.key === 'exports.manage' || permission.key === 'operations.data_export.manage',
-      ),
+    const allowed = membership?.roles.some(
+      ({ role }) =>
+        role.tenantId === context.tenantId &&
+        role.permissions.some(
+          ({ permission }) =>
+            permission.key === 'exports.manage' ||
+            permission.key === 'operations.data_export.manage',
+        ),
     );
     if (!allowed) {
       throw new ForbiddenException('Export permission is required to download this file.');
