@@ -115,6 +115,8 @@ export class AuthService {
         },
         membership: {
           include: {
+            branchScopes: { include: { branch: true } },
+            warehouseScopes: { include: { warehouse: true } },
             roles: {
               include: {
                 role: {

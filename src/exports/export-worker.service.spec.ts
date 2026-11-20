@@ -12,7 +12,12 @@ import { Readable } from 'stream';
 describe('ExportWorkerService', () => {
   it('registers the export handler on module init', () => {
     const workers = { registerHandler: jest.fn() };
-    const service = new ExportWorkerService({} as never, workers as never, {} as never, {} as never);
+    const service = new ExportWorkerService(
+      {} as never,
+      workers as never,
+      {} as never,
+      {} as never,
+    );
 
     service.onModuleInit();
 
@@ -50,6 +55,7 @@ describe('ExportWorkerService', () => {
       },
     };
     const prisma = {
+      membership: { findFirst: jest.fn().mockResolvedValue(exportActor()) },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
       exportJob: { updateMany: jest.fn() },
       auditEvent: { create: jest.fn() },
@@ -166,6 +172,7 @@ describe('ExportWorkerService', () => {
       },
     };
     const prisma = {
+      membership: { findFirst: jest.fn().mockResolvedValue(exportActor()) },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
       exportJob: { updateMany: jest.fn() },
       auditEvent: { create: jest.fn() },
@@ -192,14 +199,20 @@ describe('ExportWorkerService', () => {
     const tx = {
       exportJob: {
         findFirst: jest.fn().mockResolvedValue({
-          id: 'export_1', tenantId: 'tenant_1', exportType: ExportType.TENANT_EXPORT,
-          subject: 'Tenant data export', filtersJson: {}, status: ExportJobStatus.QUEUED, file: null,
+          id: 'export_1',
+          tenantId: 'tenant_1',
+          exportType: ExportType.TENANT_EXPORT,
+          subject: 'Tenant data export',
+          filtersJson: {},
+          status: ExportJobStatus.QUEUED,
+          file: null,
         }),
         update: jest.fn(),
       },
       storedFile: { upsert: jest.fn() },
     };
     const prisma = {
+      membership: { findFirst: jest.fn().mockResolvedValue(exportActor()) },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
       exportJob: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       auditEvent: { create: jest.fn() },
@@ -207,15 +220,20 @@ describe('ExportWorkerService', () => {
     const service = new ExportWorkerService(
       prisma as never,
       { registerHandler: jest.fn() } as never,
-      { assertPersistentStorageConfigured: jest.fn(), putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }) } as never,
+      {
+        assertPersistentStorageConfigured: jest.fn(),
+        putObject: jest.fn().mockResolvedValue({ provider: 'placeholder', persisted: false }),
+      } as never,
       stubTenantRecords() as never,
     );
 
     await expect(service.processExportJob(backgroundJob())).rejects.toThrow('not configured');
     expect(tx.storedFile.upsert).not.toHaveBeenCalled();
-    expect(prisma.exportJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: { status: ExportJobStatus.FAILED },
-    }));
+    expect(prisma.exportJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { status: ExportJobStatus.FAILED },
+      }),
+    );
   });
 
   it('marks the tenant export job failed when materialization fails', async () => {
@@ -225,6 +243,7 @@ describe('ExportWorkerService', () => {
       },
     };
     const prisma = {
+      membership: { findFirst: jest.fn().mockResolvedValue(exportActor()) },
       $transaction: jest.fn(<T>(callback: (txClient: typeof tx) => Promise<T>) => callback(tx)),
       exportJob: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -272,7 +291,10 @@ describe('ExportWorkerService', () => {
 function stubTenantRecords() {
   return {
     create: jest.fn().mockResolvedValue({
-      path: 'records.json', sizeBytes: 2, checksum: 'hash', counts: {},
+      path: 'records.json',
+      sizeBytes: 2,
+      checksum: 'hash',
+      counts: {},
       createReadStream: () => Readable.from('{}'),
       dispose: jest.fn().mockResolvedValue(undefined),
     }),
@@ -338,3 +360,19 @@ type AuditCreateArgs = {
     entityId: string;
   };
 };
+
+function exportActor() {
+  return {
+    roles: [
+      {
+        role: {
+          tenantId: 'tenant_1',
+          permissions: [
+            { permission: { key: 'locations.all' } },
+            { permission: { key: 'exports.manage' } },
+          ],
+        },
+      },
+    ],
+  };
+}

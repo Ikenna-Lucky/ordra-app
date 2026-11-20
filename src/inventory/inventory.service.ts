@@ -1,3 +1,9 @@
+import {
+  countLineWhere,
+  transferWhere,
+  warehouseRecordWhere,
+  warehouseWhere,
+} from '../tenancy/location-access';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, StockCountStatus, StockMovementType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -22,7 +28,7 @@ export class InventoryService {
 
   async listAvailability(context: TenantContext) {
     const balances = await this.prisma.stockBalance.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: warehouseRecordWhere(context), tenantId: context.tenantId },
       include: {
         product: { include: { baseUnit: true, category: true } },
         warehouse: { include: { branch: true } },
@@ -40,7 +46,7 @@ export class InventoryService {
     await this.assertProduct(context, productId);
 
     return this.prisma.stockMovement.findMany({
-      where: { tenantId: context.tenantId, productId },
+      where: { AND: warehouseRecordWhere(context), tenantId: context.tenantId, productId },
       include: {
         product: true,
         warehouse: true,
@@ -52,7 +58,7 @@ export class InventoryService {
 
   listReservations(context: TenantContext) {
     return this.prisma.stockReservation.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: warehouseRecordWhere(context), tenantId: context.tenantId },
       include: {
         product: true,
         warehouse: true,
@@ -72,6 +78,7 @@ export class InventoryService {
 
         const balance = await tx.stockBalance.findUnique({
           where: {
+            AND: warehouseRecordWhere(context),
             tenantId_productId_warehouseId: {
               tenantId: context.tenantId,
               productId: dto.productId,
@@ -91,10 +98,7 @@ export class InventoryService {
         }
 
         const updateResult = await tx.stockBalance.updateMany({
-          where: {
-            id: balance.id,
-            version: balance.version,
-          },
+          where: { AND: warehouseRecordWhere(context), id: balance.id, version: balance.version },
           data: {
             reservedQty: balance.reservedQty.plus(quantity),
             version: { increment: 1 },
@@ -165,6 +169,7 @@ export class InventoryService {
       async (tx) => {
         const reservation = await tx.stockReservation.findFirst({
           where: {
+            AND: warehouseRecordWhere(context),
             id: reservationId,
             tenantId: context.tenantId,
           },
@@ -189,6 +194,7 @@ export class InventoryService {
 
         const balance = await tx.stockBalance.findUnique({
           where: {
+            AND: warehouseRecordWhere(context),
             tenantId_productId_warehouseId: {
               tenantId: context.tenantId,
               productId: reservation.productId,
@@ -202,10 +208,7 @@ export class InventoryService {
         }
 
         const updateResult = await tx.stockBalance.updateMany({
-          where: {
-            id: balance.id,
-            version: balance.version,
-          },
+          where: { AND: warehouseRecordWhere(context), id: balance.id, version: balance.version },
           data: {
             reservedQty: balance.reservedQty.minus(releaseQty),
             version: { increment: 1 },
@@ -222,7 +225,7 @@ export class InventoryService {
           .minus(reservation.consumedQty);
 
         const updatedReservation = await tx.stockReservation.update({
-          where: { id: reservation.id },
+          where: { AND: warehouseRecordWhere(context), id: reservation.id },
           data: {
             releasedQty: nextReleasedQty,
             status: nextRemainingQty.eq(0) ? 'RELEASED' : 'PARTIALLY_RELEASED',
@@ -266,7 +269,7 @@ export class InventoryService {
 
   listTransfers(context: TenantContext) {
     return this.prisma.stockTransfer.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: transferWhere(context), tenantId: context.tenantId },
       include: {
         sourceWarehouse: true,
         destinationWarehouse: true,
@@ -331,7 +334,7 @@ export class InventoryService {
     return this.prisma.$transaction(
       async (tx) => {
         const transfer = await tx.stockTransfer.findFirst({
-          where: { id: transferId, tenantId: context.tenantId },
+          where: { AND: transferWhere(context), id: transferId, tenantId: context.tenantId },
           include: { lines: true },
         });
 
@@ -346,6 +349,7 @@ export class InventoryService {
         for (const line of transfer.lines) {
           const sourceBalance = await tx.stockBalance.findUnique({
             where: {
+              AND: warehouseRecordWhere(context),
               tenantId_productId_warehouseId: {
                 tenantId: context.tenantId,
                 productId: line.productId,
@@ -367,7 +371,11 @@ export class InventoryService {
           }
 
           const sourceUpdate = await tx.stockBalance.updateMany({
-            where: { id: sourceBalance.id, version: sourceBalance.version },
+            where: {
+              AND: warehouseRecordWhere(context),
+              id: sourceBalance.id,
+              version: sourceBalance.version,
+            },
             data: {
               onHandQty: sourceBalance.onHandQty.minus(line.requestedQty),
               version: { increment: 1 },
@@ -419,7 +427,7 @@ export class InventoryService {
         }
 
         const updatedTransfer = await tx.stockTransfer.update({
-          where: { id: transfer.id },
+          where: { AND: transferWhere(context), id: transfer.id },
           data: {
             status: 'DISPATCHED',
             dispatchedAt: new Date(),
@@ -448,7 +456,7 @@ export class InventoryService {
     return this.prisma.$transaction(
       async (tx) => {
         const transfer = await tx.stockTransfer.findFirst({
-          where: { id: transferId, tenantId: context.tenantId },
+          where: { AND: transferWhere(context), id: transferId, tenantId: context.tenantId },
           include: { lines: true },
         });
 
@@ -471,6 +479,7 @@ export class InventoryService {
 
           const destinationBalance = await tx.stockBalance.findUnique({
             where: {
+              AND: warehouseRecordWhere(context),
               tenantId_productId_warehouseId: {
                 tenantId: context.tenantId,
                 productId: line.productId,
@@ -484,7 +493,11 @@ export class InventoryService {
           }
 
           const destinationUpdate = await tx.stockBalance.updateMany({
-            where: { id: destinationBalance.id, version: destinationBalance.version },
+            where: {
+              AND: warehouseRecordWhere(context),
+              id: destinationBalance.id,
+              version: destinationBalance.version,
+            },
             data: {
               inTransitInQty: destinationBalance.inTransitInQty.minus(remainingQty),
               onHandQty: destinationBalance.onHandQty.plus(remainingQty),
@@ -519,7 +532,7 @@ export class InventoryService {
         }
 
         const updatedTransfer = await tx.stockTransfer.update({
-          where: { id: transfer.id },
+          where: { AND: transferWhere(context), id: transfer.id },
           data: {
             status: 'RECEIVED',
             receivedAt: new Date(),
@@ -554,6 +567,7 @@ export class InventoryService {
 
         const balance = await tx.stockBalance.findUnique({
           where: {
+            AND: warehouseRecordWhere(context),
             tenantId_productId_warehouseId: {
               tenantId: context.tenantId,
               productId: dto.productId,
@@ -573,7 +587,7 @@ export class InventoryService {
         }
 
         const updateResult = await tx.stockBalance.updateMany({
-          where: { id: balance.id, version: balance.version },
+          where: { AND: warehouseRecordWhere(context), id: balance.id, version: balance.version },
           data: {
             quarantinedQty: balance.quarantinedQty.plus(quantity),
             version: { increment: 1 },
@@ -629,6 +643,7 @@ export class InventoryService {
 
         const balance = await tx.stockBalance.findUnique({
           where: {
+            AND: warehouseRecordWhere(context),
             tenantId_productId_warehouseId: {
               tenantId: context.tenantId,
               productId: dto.productId,
@@ -642,7 +657,7 @@ export class InventoryService {
         }
 
         const updateResult = await tx.stockBalance.updateMany({
-          where: { id: balance.id, version: balance.version },
+          where: { AND: warehouseRecordWhere(context), id: balance.id, version: balance.version },
           data: {
             quarantinedQty: balance.quarantinedQty.minus(quantity),
             version: { increment: 1 },
@@ -692,7 +707,7 @@ export class InventoryService {
 
   listStockCounts(context: TenantContext) {
     return this.prisma.stockCount.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: warehouseRecordWhere(context), tenantId: context.tenantId },
       include: {
         warehouse: true,
         countedByUser: { select: { id: true, email: true, displayName: true } },
@@ -715,6 +730,7 @@ export class InventoryService {
 
       const balances = await tx.stockBalance.findMany({
         where: {
+          AND: warehouseRecordWhere(context),
           tenantId: context.tenantId,
           warehouseId: dto.warehouseId,
           productId: { in: productIds },
@@ -771,6 +787,7 @@ export class InventoryService {
     return this.prisma.$transaction(async (tx) => {
       const line = await tx.stockCountLine.findFirst({
         where: {
+          AND: countLineWhere(context),
           id: lineId,
           stockCountId: countId,
           tenantId: context.tenantId,
@@ -792,7 +809,7 @@ export class InventoryService {
       const varianceQty = physicalQty.minus(line.systemQtySnapshot);
 
       const updatedLine = await tx.stockCountLine.update({
-        where: { id: line.id },
+        where: { AND: countLineWhere(context), id: line.id },
         data: {
           physicalQty,
           varianceQty,
@@ -802,7 +819,7 @@ export class InventoryService {
       });
 
       await tx.stockCount.update({
-        where: { id: countId },
+        where: { AND: warehouseRecordWhere(context), id: countId },
         data: {
           status: StockCountStatus.COUNTING,
           countStartedAt: line.stockCount.countStartedAt ?? new Date(),
@@ -833,7 +850,7 @@ export class InventoryService {
   async submitStockCount(context: TenantContext, countId: string) {
     return this.prisma.$transaction(async (tx) => {
       const count = await tx.stockCount.findFirst({
-        where: { id: countId, tenantId: context.tenantId },
+        where: { AND: warehouseRecordWhere(context), id: countId, tenantId: context.tenantId },
         include: { lines: true },
       });
 
@@ -841,10 +858,7 @@ export class InventoryService {
         throw new NotFoundException('Stock count not found for this tenant.');
       }
 
-      if (
-        count.status !== StockCountStatus.DRAFT &&
-        count.status !== StockCountStatus.COUNTING
-      ) {
+      if (count.status !== StockCountStatus.DRAFT && count.status !== StockCountStatus.COUNTING) {
         throw new BadRequestException('Only draft or counting stock counts can be submitted.');
       }
 
@@ -853,7 +867,7 @@ export class InventoryService {
       }
 
       const updatedCount = await tx.stockCount.update({
-        where: { id: count.id },
+        where: { AND: warehouseRecordWhere(context), id: count.id },
         data: { status: StockCountStatus.SUBMITTED },
         include: { lines: { include: { product: true } }, warehouse: true },
       });
@@ -877,7 +891,7 @@ export class InventoryService {
     return this.prisma.$transaction(
       async (tx) => {
         const count = await tx.stockCount.findFirst({
-          where: { id: countId, tenantId: context.tenantId },
+          where: { AND: warehouseRecordWhere(context), id: countId, tenantId: context.tenantId },
           include: { lines: true },
         });
 
@@ -896,6 +910,7 @@ export class InventoryService {
 
           const balance = await tx.stockBalance.findUnique({
             where: {
+              AND: warehouseRecordWhere(context),
               tenantId_productId_warehouseId: {
                 tenantId: context.tenantId,
                 productId: line.productId,
@@ -922,7 +937,11 @@ export class InventoryService {
             }
 
             const updateResult = await tx.stockBalance.updateMany({
-              where: { id: balance.id, version: balance.version },
+              where: {
+                AND: warehouseRecordWhere(context),
+                id: balance.id,
+                version: balance.version,
+              },
               data: {
                 onHandQty: nextOnHandQty,
                 version: { increment: 1 },
@@ -961,7 +980,7 @@ export class InventoryService {
         }
 
         const updatedCount = await tx.stockCount.update({
-          where: { id: count.id },
+          where: { AND: warehouseRecordWhere(context), id: count.id },
           data: {
             status: StockCountStatus.POSTED,
             postedAt: new Date(),
@@ -1009,6 +1028,7 @@ export class InventoryService {
 
       const existingBalance = await tx.stockBalance.findUnique({
         where: {
+          AND: warehouseRecordWhere(context),
           tenantId_productId_warehouseId: {
             tenantId: context.tenantId,
             productId: dto.productId,
@@ -1109,7 +1129,12 @@ export class InventoryService {
     tx: Prisma.TransactionClient | PrismaService = this.prisma,
   ) {
     const warehouse = await tx.warehouse.findFirst({
-      where: { id: warehouseId, tenantId: context.tenantId, isActive: true },
+      where: {
+        AND: warehouseWhere(context),
+        id: warehouseId,
+        tenantId: context.tenantId,
+        isActive: true,
+      },
     });
 
     if (!warehouse) {

@@ -658,6 +658,7 @@ model Warehouse {
   purchaseOrders            PurchaseOrder[]
   purchaseReceipts          PurchaseReceipt[]
   dispatches                Dispatch[]
+  returns                   Return[]
 
   @@unique([tenantId, code])
   @@index([tenantId, branchId])
@@ -2158,6 +2159,8 @@ model Return {
   partner          Partner      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
   sourceType       String
   sourceId         String
+  warehouseId      String?
+  warehouse        Warehouse?   @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   status           ReturnStatus @default(REQUESTED)
   reason           String?
   approvedByUserId String?
@@ -2171,6 +2174,7 @@ model Return {
   @@index([tenantId, returnType, status, createdAt])
   @@index([tenantId, sourceType, sourceId])
   @@index([tenantId, partnerId])
+  @@index([tenantId, warehouseId])
 }
 
 model ReturnLine {

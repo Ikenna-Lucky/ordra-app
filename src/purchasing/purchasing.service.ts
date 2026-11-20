@@ -1,3 +1,13 @@
+import {
+  branchWhere,
+  purchaseOrderLineWhere,
+  purchaseOrderWhere,
+  purchaseReceiptWhere,
+  supplierBillWhere,
+  supplierPaymentWhere,
+  warehouseRecordWhere,
+  warehouseWhere,
+} from '../tenancy/location-access';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   PartnerType,
@@ -50,10 +60,7 @@ export class PurchasingService {
     private readonly finance: FinanceService,
   ) {}
 
-  async getPurchasingControlSummary(
-    context: TenantContext,
-    query: PurchasingReportQueryDto,
-  ) {
+  async getPurchasingControlSummary(context: TenantContext, query: PurchasingReportQueryDto) {
     const range = this.buildReportDateRange(query);
     const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
 
@@ -69,10 +76,15 @@ export class PurchasingService {
       overdueBillCount,
     ] = await Promise.all([
       this.prisma.purchaseOrder.count({
-        where: { tenantId: context.tenantId, createdAt: range.createdAt },
+        where: {
+          AND: purchaseOrderWhere(context),
+          tenantId: context.tenantId,
+          createdAt: range.createdAt,
+        },
       }),
       this.prisma.purchaseOrder.count({
         where: {
+          AND: purchaseOrderWhere(context),
           tenantId: context.tenantId,
           status: PurchaseOrderStatus.AWAITING_APPROVAL,
           createdAt: range.createdAt,
@@ -80,6 +92,7 @@ export class PurchasingService {
       }),
       this.prisma.purchaseOrder.count({
         where: {
+          AND: purchaseOrderWhere(context),
           tenantId: context.tenantId,
           status: PurchaseOrderStatus.APPROVED,
           createdAt: range.createdAt,
@@ -87,24 +100,38 @@ export class PurchasingService {
       }),
       this.prisma.purchaseOrder.count({
         where: {
+          AND: purchaseOrderWhere(context),
           tenantId: context.tenantId,
           status: PurchaseOrderStatus.PARTIALLY_RECEIVED,
           createdAt: range.createdAt,
         },
       }),
       this.prisma.purchaseReceipt.count({
-        where: { tenantId: context.tenantId, receivedAt: range.receivedAt },
+        where: {
+          AND: purchaseReceiptWhere(context),
+          tenantId: context.tenantId,
+          receivedAt: range.receivedAt,
+        },
       }),
       this.prisma.supplierBill.aggregate({
-        where: { tenantId: context.tenantId, billDate: range.billDate },
+        where: {
+          AND: supplierBillWhere(context),
+          tenantId: context.tenantId,
+          billDate: range.billDate,
+        },
         _sum: { grandTotalMinor: true, outstandingMinor: true },
       }),
       this.prisma.supplierPayment.aggregate({
-        where: { tenantId: context.tenantId, paymentDate: range.paymentDate },
+        where: {
+          AND: supplierPaymentWhere(context),
+          tenantId: context.tenantId,
+          paymentDate: range.paymentDate,
+        },
         _sum: { amountMinor: true },
       }),
       this.prisma.supplierBill.count({
         where: {
+          AND: supplierBillWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
           status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
@@ -112,6 +139,7 @@ export class PurchasingService {
       }),
       this.prisma.supplierBill.count({
         where: {
+          AND: supplierBillWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
           dueDate: { lt: asOfDate },
@@ -139,6 +167,7 @@ export class PurchasingService {
     const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
     const bills = await this.prisma.supplierBill.findMany({
       where: {
+        AND: supplierBillWhere(context),
         tenantId: context.tenantId,
         outstandingMinor: { gt: 0 },
         status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
@@ -176,10 +205,7 @@ export class PurchasingService {
     return {
       asOfDate,
       ...buckets,
-      totalOutstandingMinor: billsWithAge.reduce(
-        (total, bill) => total + bill.outstandingMinor,
-        0,
-      ),
+      totalOutstandingMinor: billsWithAge.reduce((total, bill) => total + bill.outstandingMinor, 0),
       bills: billsWithAge,
     };
   }
@@ -188,46 +214,49 @@ export class PurchasingService {
     const range = this.buildReportDateRange(query);
     const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
 
-    const [approvalQueue, receivingQueue, receivedNotBilled, overduePayables] =
-      await Promise.all([
-        this.prisma.purchaseOrder.findMany({
-          where: {
-            tenantId: context.tenantId,
-            status: PurchaseOrderStatus.AWAITING_APPROVAL,
-            createdAt: range.createdAt,
-          },
-          include: { supplier: true, warehouse: true },
-          orderBy: { createdAt: 'asc' },
-        }),
-        this.prisma.purchaseOrder.findMany({
-          where: {
-            tenantId: context.tenantId,
-            status: { in: [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PARTIALLY_RECEIVED] },
-            createdAt: range.createdAt,
-          },
-          include: { supplier: true, warehouse: true },
-          orderBy: { expectedDate: 'asc' },
-        }),
-        this.prisma.purchaseReceipt.findMany({
-          where: {
-            tenantId: context.tenantId,
-            receivedAt: range.receivedAt,
-            supplierBill: null,
-          },
-          include: { purchaseOrder: { include: { supplier: true } }, warehouse: true },
-          orderBy: { receivedAt: 'asc' },
-        }),
-        this.prisma.supplierBill.findMany({
-          where: {
-            tenantId: context.tenantId,
-            outstandingMinor: { gt: 0 },
-            dueDate: { lt: asOfDate },
-            status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
-          },
-          include: { supplier: true },
-          orderBy: { dueDate: 'asc' },
-        }),
-      ]);
+    const [approvalQueue, receivingQueue, receivedNotBilled, overduePayables] = await Promise.all([
+      this.prisma.purchaseOrder.findMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          tenantId: context.tenantId,
+          status: PurchaseOrderStatus.AWAITING_APPROVAL,
+          createdAt: range.createdAt,
+        },
+        include: { supplier: true, warehouse: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.purchaseOrder.findMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          tenantId: context.tenantId,
+          status: { in: [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PARTIALLY_RECEIVED] },
+          createdAt: range.createdAt,
+        },
+        include: { supplier: true, warehouse: true },
+        orderBy: { expectedDate: 'asc' },
+      }),
+      this.prisma.purchaseReceipt.findMany({
+        where: {
+          AND: purchaseReceiptWhere(context),
+          tenantId: context.tenantId,
+          receivedAt: range.receivedAt,
+          supplierBill: null,
+        },
+        include: { purchaseOrder: { include: { supplier: true } }, warehouse: true },
+        orderBy: { receivedAt: 'asc' },
+      }),
+      this.prisma.supplierBill.findMany({
+        where: {
+          AND: supplierBillWhere(context),
+          tenantId: context.tenantId,
+          outstandingMinor: { gt: 0 },
+          dueDate: { lt: asOfDate },
+          status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
+        },
+        include: { supplier: true },
+        orderBy: { dueDate: 'asc' },
+      }),
+    ]);
 
     return {
       period: this.reportPeriod(query),
@@ -270,7 +299,7 @@ export class PurchasingService {
 
   listOrders(context: TenantContext) {
     return this.prisma.purchaseOrder.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: purchaseOrderWhere(context), tenantId: context.tenantId },
       include: this.orderInclude(),
       orderBy: { createdAt: 'desc' },
     });
@@ -278,7 +307,7 @@ export class PurchasingService {
 
   async getOrder(context: TenantContext, orderId: string) {
     const order = await this.prisma.purchaseOrder.findFirst({
-      where: { id: orderId, tenantId: context.tenantId },
+      where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
       include: this.orderInclude(),
     });
 
@@ -291,7 +320,7 @@ export class PurchasingService {
 
   listSupplierBills(context: TenantContext) {
     return this.prisma.supplierBill.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: supplierBillWhere(context), tenantId: context.tenantId },
       include: this.supplierBillInclude(),
       orderBy: { billDate: 'desc' },
     });
@@ -299,7 +328,7 @@ export class PurchasingService {
 
   async getSupplierBill(context: TenantContext, billId: string) {
     const bill = await this.prisma.supplierBill.findFirst({
-      where: { id: billId, tenantId: context.tenantId },
+      where: { AND: supplierBillWhere(context), id: billId, tenantId: context.tenantId },
       include: this.supplierBillInclude(),
     });
 
@@ -312,7 +341,7 @@ export class PurchasingService {
 
   listSupplierPayments(context: TenantContext) {
     return this.prisma.supplierPayment.findMany({
-      where: { tenantId: context.tenantId },
+      where: { AND: supplierPaymentWhere(context), tenantId: context.tenantId },
       include: this.supplierPaymentInclude(),
       orderBy: { paymentDate: 'desc' },
     });
@@ -320,7 +349,7 @@ export class PurchasingService {
 
   async getSupplierPayment(context: TenantContext, paymentId: string) {
     const payment = await this.prisma.supplierPayment.findFirst({
-      where: { id: paymentId, tenantId: context.tenantId },
+      where: { AND: supplierPaymentWhere(context), id: paymentId, tenantId: context.tenantId },
       include: this.supplierPaymentInclude(),
     });
 
@@ -337,7 +366,7 @@ export class PurchasingService {
     return this.prisma.$transaction(
       async (tx) => {
         const bill = await tx.supplierBill.findFirst({
-          where: { id: billId, tenantId: context.tenantId },
+          where: { AND: supplierBillWhere(context), id: billId, tenantId: context.tenantId },
           include: { lines: true },
         });
 
@@ -347,7 +376,7 @@ export class PurchasingService {
 
         if (bill.status === SupplierBillStatus.POSTED) {
           const postedBill = await tx.supplierBill.findFirstOrThrow({
-            where: { id: bill.id, tenantId: context.tenantId },
+            where: { AND: supplierBillWhere(context), id: bill.id, tenantId: context.tenantId },
             include: this.supplierBillInclude(),
           });
           const journal = await tx.journal.findFirst({
@@ -370,7 +399,9 @@ export class PurchasingService {
         }
 
         if (bill.lines.length === 0) {
-          throw new BadRequestException('Supplier bill must have at least one line before posting.');
+          throw new BadRequestException(
+            'Supplier bill must have at least one line before posting.',
+          );
         }
 
         if (bill.grandTotalMinor <= 0 || bill.outstandingMinor !== bill.grandTotalMinor) {
@@ -383,7 +414,12 @@ export class PurchasingService {
         const journal = await this.finance.createPostedSupplierBillJournal(context, bill, tx);
 
         const updateResult = await tx.supplierBill.updateMany({
-          where: { id: bill.id, tenantId: context.tenantId, status: SupplierBillStatus.DRAFT },
+          where: {
+            AND: supplierBillWhere(context),
+            id: bill.id,
+            tenantId: context.tenantId,
+            status: SupplierBillStatus.DRAFT,
+          },
           data: {
             status: SupplierBillStatus.POSTED,
             postedAt,
@@ -395,7 +431,7 @@ export class PurchasingService {
         }
 
         const postedBill = await tx.supplierBill.findFirstOrThrow({
-          where: { id: bill.id, tenantId: context.tenantId },
+          where: { AND: supplierBillWhere(context), id: bill.id, tenantId: context.tenantId },
           include: this.supplierBillInclude(),
         });
 
@@ -427,7 +463,7 @@ export class PurchasingService {
     return this.prisma.$transaction(
       async (tx) => {
         const bill = await tx.supplierBill.findFirst({
-          where: { id: billId, tenantId: context.tenantId },
+          where: { AND: supplierBillWhere(context), id: billId, tenantId: context.tenantId },
         });
 
         if (!bill) {
@@ -453,6 +489,7 @@ export class PurchasingService {
         const reference = dto.reference.toUpperCase();
         const duplicateReference = await tx.supplierPayment.findUnique({
           where: {
+            AND: supplierPaymentWhere(context),
             tenantId_reference: {
               tenantId: context.tenantId,
               reference,
@@ -461,7 +498,9 @@ export class PurchasingService {
         });
 
         if (duplicateReference) {
-          throw new BadRequestException('Supplier payment reference already exists for this tenant.');
+          throw new BadRequestException(
+            'Supplier payment reference already exists for this tenant.',
+          );
         }
 
         const nextOutstandingMinor = bill.outstandingMinor - dto.amountMinor;
@@ -494,14 +533,11 @@ export class PurchasingService {
         });
 
         // The AP settlement and cash/bank journal are part of the same payment decision.
-        const journal = await this.finance.createPostedSupplierPaymentJournal(
-          context,
-          payment,
-          tx,
-        );
+        const journal = await this.finance.createPostedSupplierPaymentJournal(context, payment, tx);
 
         const billUpdate = await tx.supplierBill.updateMany({
           where: {
+            AND: supplierBillWhere(context),
             id: bill.id,
             tenantId: context.tenantId,
             outstandingMinor: bill.outstandingMinor,
@@ -513,11 +549,13 @@ export class PurchasingService {
         });
 
         if (billUpdate.count !== 1) {
-          throw new BadRequestException('Supplier bill balance changed while recording payment. Please retry.');
+          throw new BadRequestException(
+            'Supplier bill balance changed while recording payment. Please retry.',
+          );
         }
 
         const updatedBill = await tx.supplierBill.findFirstOrThrow({
-          where: { id: bill.id, tenantId: context.tenantId },
+          where: { AND: supplierBillWhere(context), id: bill.id, tenantId: context.tenantId },
           include: this.supplierBillInclude(),
         });
 
@@ -581,14 +619,10 @@ export class PurchasingService {
     });
   }
 
-  async updateDraftOrder(
-    context: TenantContext,
-    orderId: string,
-    dto: UpdatePurchaseOrderDto,
-  ) {
+  async updateDraftOrder(context: TenantContext, orderId: string, dto: UpdatePurchaseOrderDto) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
-        where: { id: orderId, tenantId: context.tenantId },
+        where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },
       });
 
@@ -622,7 +656,11 @@ export class PurchasingService {
         totals = this.calculateTotals(lineDrafts);
 
         await tx.purchaseOrderLine.deleteMany({
-          where: { purchaseOrderId: order.id, tenantId: context.tenantId },
+          where: {
+            AND: purchaseOrderLineWhere(context),
+            purchaseOrderId: order.id,
+            tenantId: context.tenantId,
+          },
         });
         await tx.purchaseOrderLine.createMany({
           data: lineDrafts.map((line) => ({ ...line, purchaseOrderId: order.id })),
@@ -630,7 +668,7 @@ export class PurchasingService {
       }
 
       const updatedOrder = await tx.purchaseOrder.update({
-        where: { id: order.id },
+        where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           supplierId,
           branchId,
@@ -660,7 +698,7 @@ export class PurchasingService {
   async submitOrder(context: TenantContext, orderId: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
-        where: { id: orderId, tenantId: context.tenantId },
+        where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },
       });
 
@@ -677,7 +715,7 @@ export class PurchasingService {
       }
 
       const updatedOrder = await tx.purchaseOrder.update({
-        where: { id: order.id },
+        where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           status: PurchaseOrderStatus.AWAITING_APPROVAL,
           approvalStatus: PurchaseOrderApprovalStatus.PENDING,
@@ -697,7 +735,7 @@ export class PurchasingService {
   async cancelOrder(context: TenantContext, orderId: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
-        where: { id: orderId, tenantId: context.tenantId },
+        where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
       });
 
       if (!order) {
@@ -708,11 +746,13 @@ export class PurchasingService {
         order.status !== PurchaseOrderStatus.DRAFT &&
         order.status !== PurchaseOrderStatus.AWAITING_APPROVAL
       ) {
-        throw new BadRequestException('Only draft or awaiting-approval purchase orders can be cancelled.');
+        throw new BadRequestException(
+          'Only draft or awaiting-approval purchase orders can be cancelled.',
+        );
       }
 
       const updatedOrder = await tx.purchaseOrder.update({
-        where: { id: order.id },
+        where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           status: PurchaseOrderStatus.CANCELLED,
           approvalStatus: PurchaseOrderApprovalStatus.NOT_REQUIRED,
@@ -747,7 +787,7 @@ export class PurchasingService {
     return this.prisma.$transaction(
       async (tx) => {
         const order = await tx.purchaseOrder.findFirst({
-          where: { id: orderId, tenantId: context.tenantId },
+          where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
           include: { lines: { include: { product: true } } },
         });
 
@@ -765,6 +805,7 @@ export class PurchasingService {
         const reference = dto.reference.toUpperCase();
         const duplicateReceipt = await tx.purchaseReceipt.findUnique({
           where: {
+            AND: purchaseReceiptWhere(context),
             tenantId_reference: {
               tenantId: context.tenantId,
               reference,
@@ -773,7 +814,9 @@ export class PurchasingService {
         });
 
         if (duplicateReceipt) {
-          throw new BadRequestException('Purchase receipt reference already exists for this tenant.');
+          throw new BadRequestException(
+            'Purchase receipt reference already exists for this tenant.',
+          );
         }
 
         const receipt = await tx.purchaseReceipt.create({
@@ -799,7 +842,9 @@ export class PurchasingService {
 
           const orderLine = linesById.get(line.purchaseOrderLineId);
           if (!orderLine) {
-            throw new BadRequestException('Receipt line must belong to the selected purchase order.');
+            throw new BadRequestException(
+              'Receipt line must belong to the selected purchase order.',
+            );
           }
 
           const receivedQty = new Prisma.Decimal(line.receivedQty);
@@ -807,7 +852,9 @@ export class PurchasingService {
             throw new BadRequestException('Received quantity must be greater than zero.');
           }
 
-          const remainingQty = orderLine.baseQty.minus(orderLine.receivedQty).minus(orderLine.cancelledQty);
+          const remainingQty = orderLine.baseQty
+            .minus(orderLine.receivedQty)
+            .minus(orderLine.cancelledQty);
           if (receivedQty.gt(remainingQty)) {
             throw new BadRequestException(
               `Received quantity exceeds remaining ordered quantity for ${orderLine.product.sku}.`,
@@ -816,6 +863,7 @@ export class PurchasingService {
 
           const existingBalance = await tx.stockBalance.findUnique({
             where: {
+              AND: warehouseRecordWhere(context),
               tenantId_productId_warehouseId: {
                 tenantId: context.tenantId,
                 productId: orderLine.productId,
@@ -828,7 +876,11 @@ export class PurchasingService {
 
           if (existingBalance) {
             const updateResult = await tx.stockBalance.updateMany({
-              where: { id: existingBalance.id, version: existingBalance.version },
+              where: {
+                AND: warehouseRecordWhere(context),
+                id: existingBalance.id,
+                version: existingBalance.version,
+              },
               data: {
                 onHandQty: nextOnHandQty,
                 version: { increment: 1 },
@@ -852,7 +904,7 @@ export class PurchasingService {
           }
 
           await tx.purchaseOrderLine.update({
-            where: { id: orderLine.id },
+            where: { AND: purchaseOrderLineWhere(context), id: orderLine.id },
             data: { receivedQty: orderLine.receivedQty.plus(receivedQty) },
           });
 
@@ -882,14 +934,18 @@ export class PurchasingService {
         }
 
         const refreshedLines = await tx.purchaseOrderLine.findMany({
-          where: { tenantId: context.tenantId, purchaseOrderId: order.id },
+          where: {
+            AND: purchaseOrderLineWhere(context),
+            tenantId: context.tenantId,
+            purchaseOrderId: order.id,
+          },
         });
         const allLinesReceived = refreshedLines.every((line) =>
           line.receivedQty.plus(line.cancelledQty).gte(line.baseQty),
         );
 
         const updatedOrder = await tx.purchaseOrder.update({
-          where: { id: order.id },
+          where: { AND: purchaseOrderWhere(context), id: order.id },
           data: {
             status: allLinesReceived
               ? PurchaseOrderStatus.RECEIVED
@@ -900,7 +956,7 @@ export class PurchasingService {
         });
 
         const postedReceipt = await tx.purchaseReceipt.findUniqueOrThrow({
-          where: { id: receipt.id },
+          where: { AND: purchaseReceiptWhere(context), id: receipt.id },
           include: {
             warehouse: true,
             lines: { include: { product: true, purchaseOrderLine: true } },
@@ -930,7 +986,7 @@ export class PurchasingService {
     return this.prisma.$transaction(
       async (tx) => {
         const receipt = await tx.purchaseReceipt.findFirst({
-          where: { id: receiptId, tenantId: context.tenantId },
+          where: { AND: purchaseReceiptWhere(context), id: receiptId, tenantId: context.tenantId },
           include: {
             purchaseOrder: { include: { supplier: true } },
             lines: { include: { product: true, purchaseOrderLine: true } },
@@ -947,6 +1003,7 @@ export class PurchasingService {
 
         const duplicateReceiptBill = await tx.supplierBill.findUnique({
           where: {
+            AND: supplierBillWhere(context),
             tenantId_purchaseReceiptId: {
               tenantId: context.tenantId,
               purchaseReceiptId: receipt.id,
@@ -973,7 +1030,9 @@ export class PurchasingService {
 
           const orderLine = receiptLine.purchaseOrderLine;
           if (orderLine.baseQty.lte(0)) {
-            throw new BadRequestException('Purchase order line quantity must be greater than zero.');
+            throw new BadRequestException(
+              'Purchase order line quantity must be greater than zero.',
+            );
           }
 
           const lineSubtotalMinor = this.prorateMinorAmount(
@@ -1036,14 +1095,20 @@ export class PurchasingService {
           include: this.supplierBillInclude(),
         });
 
-        await this.recordSupplierBillAudit(tx, context, bill.id, 'SUPPLIER_BILL_GENERATED_FROM_RECEIPT', {
-          reference: bill.reference,
-          purchaseReceiptId: receipt.id,
-          purchaseReceiptReference: receipt.reference,
-          purchaseOrderId: receipt.purchaseOrderId,
-          supplierId: receipt.purchaseOrder.supplierId,
-          grandTotalMinor: bill.grandTotalMinor,
-        });
+        await this.recordSupplierBillAudit(
+          tx,
+          context,
+          bill.id,
+          'SUPPLIER_BILL_GENERATED_FROM_RECEIPT',
+          {
+            reference: bill.reference,
+            purchaseReceiptId: receipt.id,
+            purchaseReceiptReference: receipt.reference,
+            purchaseOrderId: receipt.purchaseOrderId,
+            supplierId: receipt.purchaseOrder.supplierId,
+            grandTotalMinor: bill.grandTotalMinor,
+          },
+        );
 
         return bill;
       },
@@ -1059,7 +1124,7 @@ export class PurchasingService {
   ) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
-        where: { id: orderId, tenantId: context.tenantId },
+        where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },
       });
 
@@ -1071,7 +1136,9 @@ export class PurchasingService {
         order.status !== PurchaseOrderStatus.AWAITING_APPROVAL ||
         order.approvalStatus !== PurchaseOrderApprovalStatus.PENDING
       ) {
-        throw new BadRequestException('Only pending purchase orders can receive approval decisions.');
+        throw new BadRequestException(
+          'Only pending purchase orders can receive approval decisions.',
+        );
       }
 
       const nextState = this.nextApprovalState(decision);
@@ -1087,7 +1154,7 @@ export class PurchasingService {
       });
 
       const updatedOrder = await tx.purchaseOrder.update({
-        where: { id: order.id },
+        where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           status: nextState.status,
           approvalStatus: nextState.approvalStatus,
@@ -1286,11 +1353,7 @@ export class PurchasingService {
       startDate.getUTCMonth(),
       startDate.getUTCDate(),
     );
-    const endUtc = Date.UTC(
-      endDate.getUTCFullYear(),
-      endDate.getUTCMonth(),
-      endDate.getUTCDate(),
-    );
+    const endUtc = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
 
     return Math.floor((endUtc - startUtc) / millisecondsPerDay);
   }
@@ -1414,9 +1477,18 @@ export class PurchasingService {
     }
   }
 
-  private async assertBranch(context: TenantContext, branchId: string, tx: Prisma.TransactionClient) {
+  private async assertBranch(
+    context: TenantContext,
+    branchId: string,
+    tx: Prisma.TransactionClient,
+  ) {
     const branch = await tx.branch.findFirst({
-      where: { id: branchId, tenantId: context.tenantId, isActive: true },
+      where: {
+        AND: branchWhere(context),
+        id: branchId,
+        tenantId: context.tenantId,
+        isActive: true,
+      },
     });
 
     if (!branch) {
@@ -1431,7 +1503,12 @@ export class PurchasingService {
     branchId?: string,
   ) {
     const warehouse = await tx.warehouse.findFirst({
-      where: { id: warehouseId, tenantId: context.tenantId, isActive: true },
+      where: {
+        AND: warehouseWhere(context),
+        id: warehouseId,
+        tenantId: context.tenantId,
+        isActive: true,
+      },
     });
 
     if (!warehouse) {
@@ -1478,7 +1555,11 @@ export class PurchasingService {
       : baseCurrency;
   }
 
-  private prorateMinorAmount(amountMinor: number, quantity: Prisma.Decimal, totalQuantity: Prisma.Decimal) {
+  private prorateMinorAmount(
+    amountMinor: number,
+    quantity: Prisma.Decimal,
+    totalQuantity: Prisma.Decimal,
+  ) {
     return Math.round(amountMinor * quantity.div(totalQuantity).toNumber());
   }
 

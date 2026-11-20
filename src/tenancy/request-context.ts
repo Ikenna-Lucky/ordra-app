@@ -11,6 +11,7 @@ export function tenantContextFromRequest(request: Request): TenantContext {
       tenantId: authenticatedRequest.auth.tenantId,
       userId: authenticatedRequest.auth.userId,
       membershipId: authenticatedRequest.auth.membershipId,
+      locationAccess: authenticatedRequest.auth.locationAccess,
     };
   }
 

@@ -17,27 +17,27 @@ consolidation need separate scope decisions.
 
 ## Acceptance gates
 
-| ID       | Work package               | Acceptance criteria                                                                                                                                              | Status                                       |
-| -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                         | In progress                                  |
-| SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                             | Implemented; PostgreSQL verification pending |
-| SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                   | Open                                         |
-| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together | Open                                         |
-| SEC-04   | Account lifecycle          | Invitation acceptance, verification, password recovery, session revocation, privileged MFA and login throttling verified                                         | Open                                         |
-| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                     | Open                                         |
-| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                           | Open                                         |
-| DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                         | Open                                         |
-| FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                    | Open; policy review required                 |
-| FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                       | Open                                         |
-| FIN-03   | Reports                    | Posted-only totals, accurate historical aging, correct ledger opening balances and subledger/GL reconciliation                                                   | Open                                         |
-| FLOW-01  | Sales completion           | Stocked, service and mixed invoices; partial fulfilment, backorders and cancellations verified                                                                   | Open                                         |
-| FLOW-02  | Corrections and settlement | Paid-invoice refunds, supplier returns, allocations, payment voids and source-document reversals verified                                                        | Open                                         |
-| FLOW-03  | Warehouse and banking      | Count cut-offs, transfer shortages/losses, write-offs, bank charges and cash/bank corrections verified                                                           | Open                                         |
-| ASYNC-01 | Deliverable jobs           | Real PDF/email/report outputs, business notifications, import preview and migration reconciliation                                                               | Open                                         |
-| ASYNC-02 | Recovery                   | Worker leases/retries, authorization rechecks, webhook replay/recovery and provider selection verified                                                           | Open                                         |
-| OPS-01   | Performance                | Paginated queries and representative concurrency/load tests meet agreed workload targets                                                                         | Open                                         |
-| OPS-02   | Recovery and release       | Database/file restore drill, alert delivery, migration rehearsal, rollback and incident ownership evidenced                                                      | Open                                         |
-| PILOT-01 | Controlled pilot           | Complete purchase-to-payment and order-to-cash examples reconcile with accountant and pilot users                                                                | Open                                         |
+| ID       | Work package               | Acceptance criteria                                                                                                                                              | Status                            |
+| -------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                         | In progress                       |
+| SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                             | Verified against local PostgreSQL |
+| SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                   | Verified locally; limits below    |
+| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together | Open                              |
+| SEC-04   | Account lifecycle          | Invitation acceptance, verification, password recovery, session revocation, privileged MFA and login throttling verified                                         | Open                              |
+| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                     | Open                              |
+| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                           | Open                              |
+| DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                         | Open                              |
+| FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                    | Open; policy review required      |
+| FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                       | Open                              |
+| FIN-03   | Reports                    | Posted-only totals, accurate historical aging, correct ledger opening balances and subledger/GL reconciliation                                                   | Open                              |
+| FLOW-01  | Sales completion           | Stocked, service and mixed invoices; partial fulfilment, backorders and cancellations verified                                                                   | Open                              |
+| FLOW-02  | Corrections and settlement | Paid-invoice refunds, supplier returns, allocations, payment voids and source-document reversals verified                                                        | Open                              |
+| FLOW-03  | Warehouse and banking      | Count cut-offs, transfer shortages/losses, write-offs, bank charges and cash/bank corrections verified                                                           | Open                              |
+| ASYNC-01 | Deliverable jobs           | Real PDF/email/report outputs, business notifications, import preview and migration reconciliation                                                               | Open                              |
+| ASYNC-02 | Recovery                   | Worker leases/retries, authorization rechecks, webhook replay/recovery and provider selection verified                                                           | Open                              |
+| OPS-01   | Performance                | Paginated queries and representative concurrency/load tests meet agreed workload targets                                                                         | Open                              |
+| OPS-02   | Recovery and release       | Database/file restore drill, alert delivery, migration rehearsal, rollback and incident ownership evidenced                                                      | Open                              |
+| PILOT-01 | Controlled pilot           | Complete purchase-to-payment and order-to-cash examples reconcile with accountant and pilot users                                                                | Open                              |
 
 ## Check commands
 
@@ -59,14 +59,54 @@ of a successful hosted CI run; record that result after it executes.
 Baseline patch checks on 20 November 2026:
 
 - Lint, typecheck and build passed.
-- Jest: 42 suites and 143 tests passed; three PostgreSQL suites (four tests)
-  skipped because no test database was configured.
-- The explicit integration command failed as intended without
-  `ORDRA_TEST_DATABASE_URL`; database behavior has not been verified.
+- Initial Jest run: 42 suites and 143 tests passed; three PostgreSQL suites
+  (four tests) were skipped because no test database was configured.
+- Follow-up verification at commit `f5343ee1153c5fbe70c4be3d54027f468b11d160`:
+  all 45 migrations applied successfully to a fresh `ordra_test` database.
+  `npm run test:integration` passed all three suites and four tests with no skips.
+- Database tests verified member response privacy, tenant-scoped role changes
+  and audit rollback, and tenant record exports with controlled downloads.
+- The explicit integration command also failed as intended when its database
+  URL was missing. Hosted CI execution remains unverified.
 - The frontend member contract uses the public fields retained by SEC-01.
 - The original three modified files were left untouched.
 
-Docker access is denied in the current session. Database-backed verification
-must remain pending until an isolated PostgreSQL database can be reached.
+Docker access is available through approved commands. The isolated `ordra_test`
+database runs inside the existing `ordra-postgres` container on port 5432.
 No production migrations, deployments or external service changes are part of
 this baseline work.
+
+## Branch and warehouse access
+
+Users need both an active branch assignment and an explicit warehouse assignment
+within that branch. Empty assignments grant no location access. Assignments are
+loaded for every authenticated request. `locations.all` allows access to every
+location in the tenant, but does not replace the permission for the action.
+The migration grants it to existing system Tenant Admin roles; newly provisioned
+Tenant Admin roles receive it too. Review custom administrative roles before rollout.
+
+Sales, purchasing, stock, returns, payments and their operational summaries use
+location filters. Transfers require access to both warehouses. Payments with
+allocations outside the user's scope, and unallocated payments, are hidden from
+scoped users. Product and partner master data remain shared within the tenant.
+
+Tenant-wide finance, reporting, exports, downloads, audit and administrative
+operations require `locations.all`. Scoped versions of these features are not
+implemented. The structure picker returns assigned locations. Export workers
+recheck the requester's current permissions before generating files, and cached
+command responses cannot be replayed after the actor's location scope changes.
+
+Returns now store their source warehouse. The migration backfills it from
+same-tenant dispatches. Older returns without a matching dispatch remain visible
+only to users with all-location access and need data reconciliation before being
+made available to scoped users.
+
+Local verification on 20 November 2026: all 46 migrations applied to `ordra_test`
+inside the existing PostgreSQL container; all four integration suites passed
+(13 tests, no skips). Lint, typecheck and build passed, along with 144 unit tests
+across 42 suites. The normal unit command skipped the database suites; the
+separate integration command above ran all of them. Coverage includes sibling warehouses, other tenants,
+out-of-scope reads and commands, empty/revoked assignments, warehouse reassignment,
+tenant-wide route denial, export authorization and an allowed sales workflow.
+Identity administration rules remain tracked separately under SEC-03. Hosted CI,
+production rollout and representative load testing remain unverified.

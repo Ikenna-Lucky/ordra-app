@@ -153,6 +153,14 @@ run('Tenant business-record export (PostgreSQL)', () => {
       await prisma.rolePermission.create({
         data: { roleId: role.id, permissionId: permission.id },
       });
+      const locationPermission = await prisma.permission.upsert({
+        where: { key: 'locations.all' },
+        create: { key: 'locations.all' },
+        update: {},
+      });
+      await prisma.rolePermission.create({
+        data: { roleId: role.id, permissionId: locationPermission.id },
+      });
       await prisma.membershipRole.create({
         data: { membershipId: membership.id, roleId: role.id },
       });

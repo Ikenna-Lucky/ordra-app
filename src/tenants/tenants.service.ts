@@ -1,5 +1,17 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { BackgroundJobStatus, EmailDispatchStatus, PlatformPlanStatus, Prisma, TenantSubscriptionStatus } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import {
+  BackgroundJobStatus,
+  EmailDispatchStatus,
+  PlatformPlanStatus,
+  Prisma,
+  TenantSubscriptionStatus,
+} from '@prisma/client';
 import { ORDRA_PERMISSIONS } from '../access/permissions';
 import {
   DOCUMENT_SEQUENCE_DEFAULT_PREFIX,
@@ -9,14 +21,12 @@ import {
 } from '../common/document-sequences';
 import { PasswordService } from '../auth/password.service';
 import { AuditService } from '../audit/audit.service';
-import {
-  assertBaseCurrencyOnlyCurrency,
-  tenantCurrencyPolicy,
-} from '../common/currency-policy';
+import { assertBaseCurrencyOnlyCurrency, tenantCurrencyPolicy } from '../common/currency-policy';
 import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { INVITED_BETA_PLAN_CODE } from '../common/invited-beta-plan';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { branchWhere, warehouseWhere } from '../tenancy/location-access';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
 import { ProvisionTenantDto } from './dto/provision-tenant.dto';
@@ -205,8 +215,8 @@ export class TenantsService {
         marketSettings: {
           include: { marketProfile: true },
         },
-        branches: { orderBy: { code: 'asc' } },
-        warehouses: { orderBy: { code: 'asc' } },
+        branches: { where: branchWhere(context), orderBy: { code: 'asc' } },
+        warehouses: { where: warehouseWhere(context), orderBy: { code: 'asc' } },
       },
     });
 
@@ -378,49 +388,64 @@ export class TenantsService {
       throw new BadRequestException('Unsupported document sequence type.');
     }
     const kind = documentType as DocumentSequenceType;
-    return this.prisma.$transaction(async (tx) => {
-      const current = await tx.documentSequence.upsert({
-        where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
-        create: {
-          tenantId: context.tenantId,
-          documentType: kind,
-          prefix: DOCUMENT_SEQUENCE_DEFAULT_PREFIX[kind],
-        },
-        update: {},
-      });
-      if (dto.nextValue !== undefined && dto.nextValue < current.nextValue) {
-        throw new BadRequestException('The next number cannot be reduced.');
-      }
-      const updated = await tx.documentSequence.update({
-        where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
-        data: {
-          prefix: dto.prefix ?? current.prefix,
-          padding: dto.padding ?? current.padding,
-          ...(dto.nextValue !== undefined ? { nextValue: dto.nextValue } : {}),
-        },
-      });
-      await tx.auditEvent.create({
-        data: {
-          tenantId: context.tenantId,
-          userId: context.userId,
-          action: 'DOCUMENT_SEQUENCE_UPDATED',
-          entityType: 'DocumentSequence',
-          entityId: kind,
-          metadata: {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const current = await tx.documentSequence.upsert({
+          where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
+          create: {
+            tenantId: context.tenantId,
             documentType: kind,
-            before: { prefix: current.prefix, padding: current.padding, nextValue: current.nextValue },
-            after: { prefix: updated.prefix, padding: updated.padding, nextValue: updated.nextValue },
+            prefix: DOCUMENT_SEQUENCE_DEFAULT_PREFIX[kind],
           },
-        },
-      });
-      return {
-        documentType: kind,
-        prefix: updated.prefix,
-        padding: updated.padding,
-        nextValue: updated.nextValue,
-        nextReference: formatDocumentReference(updated.prefix, updated.padding, updated.nextValue),
-      };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+          update: {},
+        });
+        if (dto.nextValue !== undefined && dto.nextValue < current.nextValue) {
+          throw new BadRequestException('The next number cannot be reduced.');
+        }
+        const updated = await tx.documentSequence.update({
+          where: { tenantId_documentType: { tenantId: context.tenantId, documentType: kind } },
+          data: {
+            prefix: dto.prefix ?? current.prefix,
+            padding: dto.padding ?? current.padding,
+            ...(dto.nextValue !== undefined ? { nextValue: dto.nextValue } : {}),
+          },
+        });
+        await tx.auditEvent.create({
+          data: {
+            tenantId: context.tenantId,
+            userId: context.userId,
+            action: 'DOCUMENT_SEQUENCE_UPDATED',
+            entityType: 'DocumentSequence',
+            entityId: kind,
+            metadata: {
+              documentType: kind,
+              before: {
+                prefix: current.prefix,
+                padding: current.padding,
+                nextValue: current.nextValue,
+              },
+              after: {
+                prefix: updated.prefix,
+                padding: updated.padding,
+                nextValue: updated.nextValue,
+              },
+            },
+          },
+        });
+        return {
+          documentType: kind,
+          prefix: updated.prefix,
+          padding: updated.padding,
+          nextValue: updated.nextValue,
+          nextReference: formatDocumentReference(
+            updated.prefix,
+            updated.padding,
+            updated.nextValue,
+          ),
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async updateMarketSettings(context: TenantContext, dto: UpdateTenantMarketSettingsDto) {
@@ -441,9 +466,12 @@ export class TenantsService {
 
       const market = dto.marketCode
         ? await this.resolveMarketProfileByCode(tx, dto.marketCode)
-        : tenant.marketProfile ?? current?.marketProfile ?? (await this.resolveMarketProfileByCode(tx, tenant.countryCode));
+        : (tenant.marketProfile ??
+          current?.marketProfile ??
+          (await this.resolveMarketProfileByCode(tx, tenant.countryCode)));
 
-      const currentMarketCode = tenant.marketProfile?.code ?? current?.marketProfile?.code ?? tenant.countryCode;
+      const currentMarketCode =
+        tenant.marketProfile?.code ?? current?.marketProfile?.code ?? tenant.countryCode;
       const switchingMarket = market.code !== currentMarketCode;
 
       const enabledPaymentProviders = this.normalizedProviderCodes(
@@ -451,10 +479,17 @@ export class TenantsService {
           (switchingMarket ? null : this.jsonStringArray(current?.enabledPaymentProvidersJson)) ??
           this.jsonStringArray(market.paymentProvidersJson),
       );
-      const marketSupportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(market.supportedCurrenciesJson));
-      const marketPaymentProviders = this.normalizedProviderCodes(this.jsonStringArray(market.paymentProvidersJson));
+      const marketSupportedCurrencies = this.normalizedCurrencyCodes(
+        this.jsonStringArray(market.supportedCurrenciesJson),
+      );
+      const marketPaymentProviders = this.normalizedProviderCodes(
+        this.jsonStringArray(market.paymentProvidersJson),
+      );
       const requestedBaseCurrency =
-        dto.baseCurrency ?? (dto.marketCode ? market.defaultCurrency : current?.baseCurrency ?? market.defaultCurrency);
+        dto.baseCurrency ??
+        (dto.marketCode
+          ? market.defaultCurrency
+          : (current?.baseCurrency ?? market.defaultCurrency));
       const baseCurrency = assertBaseCurrencyOnlyCurrency(
         requestedBaseCurrency,
         market.defaultCurrency,
@@ -463,14 +498,24 @@ export class TenantsService {
         ? this.normalizedCurrencyCodes(dto.supportedCurrencyCodes)
         : [baseCurrency];
 
-      this.assertAllowedSubset(tenantSupportedCurrencies, marketSupportedCurrencies, 'Supported currency is not available for this market.');
-      this.assertAllowedSubset(enabledPaymentProviders, marketPaymentProviders, 'Payment provider is not available for this market.');
+      this.assertAllowedSubset(
+        tenantSupportedCurrencies,
+        marketSupportedCurrencies,
+        'Supported currency is not available for this market.',
+      );
+      this.assertAllowedSubset(
+        enabledPaymentProviders,
+        marketPaymentProviders,
+        'Payment provider is not available for this market.',
+      );
 
       if (tenantSupportedCurrencies.length !== 1 || tenantSupportedCurrencies[0] !== baseCurrency) {
         throw new BadRequestException('This tenant can only enable its base currency for now.');
       }
 
-      const nextCountryCode = dto.countryCode ?? (switchingMarket ? market.countryCode : current?.countryCode ?? market.countryCode);
+      const nextCountryCode =
+        dto.countryCode ??
+        (switchingMarket ? market.countryCode : (current?.countryCode ?? market.countryCode));
       if (
         switchingMarket ||
         baseCurrency !== tenant.baseCurrency ||
@@ -502,14 +547,24 @@ export class TenantsService {
           marketProfileId: market.id,
           countryCode: nextCountryCode,
           baseCurrency,
-          timezone: dto.timezone ?? (switchingMarket ? market.defaultTimezone : current?.timezone ?? market.defaultTimezone),
-          locale: dto.locale ?? (switchingMarket ? market.defaultLocale : current?.locale ?? market.defaultLocale),
-          taxLabel: dto.taxLabel ?? (switchingMarket ? market.taxLabel : current?.taxLabel ?? market.taxLabel),
+          timezone:
+            dto.timezone ??
+            (switchingMarket
+              ? market.defaultTimezone
+              : (current?.timezone ?? market.defaultTimezone)),
+          locale:
+            dto.locale ??
+            (switchingMarket ? market.defaultLocale : (current?.locale ?? market.defaultLocale)),
+          taxLabel:
+            dto.taxLabel ??
+            (switchingMarket ? market.taxLabel : (current?.taxLabel ?? market.taxLabel)),
           supportedCurrenciesJson: tenantSupportedCurrencies,
           enabledPaymentProvidersJson: enabledPaymentProviders,
           invoiceComplianceJson:
             this.inputJsonObject(dto.invoiceCompliance) ??
-            this.jsonObject(switchingMarket ? market.invoiceComplianceJson : current?.invoiceComplianceJson),
+            this.jsonObject(
+              switchingMarket ? market.invoiceComplianceJson : current?.invoiceComplianceJson,
+            ),
         },
         create: {
           tenantId: context.tenantId,
@@ -522,7 +577,8 @@ export class TenantsService {
           supportedCurrenciesJson: tenantSupportedCurrencies,
           enabledPaymentProvidersJson: enabledPaymentProviders,
           invoiceComplianceJson:
-            this.inputJsonObject(dto.invoiceCompliance) ?? this.jsonObject(market.invoiceComplianceJson),
+            this.inputJsonObject(dto.invoiceCompliance) ??
+            this.jsonObject(market.invoiceComplianceJson),
         },
         include: { marketProfile: true },
       });
@@ -563,14 +619,18 @@ export class TenantsService {
   private async resolveMarketProfile(tx: Prisma.TransactionClient, dto: ProvisionTenantDto) {
     const marketCode = (dto.marketCode ?? dto.countryCode ?? 'NG').toUpperCase();
     const marketProfile = await this.resolveMarketProfileByCode(tx, marketCode);
-    const supportedCurrencies = this.normalizedCurrencyCodes(this.jsonStringArray(marketProfile.supportedCurrenciesJson));
+    const supportedCurrencies = this.normalizedCurrencyCodes(
+      this.jsonStringArray(marketProfile.supportedCurrenciesJson),
+    );
     const baseCurrency = assertBaseCurrencyOnlyCurrency(
       dto.baseCurrency ?? marketProfile.defaultCurrency,
       marketProfile.defaultCurrency,
     );
 
     if (!supportedCurrencies.includes(baseCurrency)) {
-      throw new BadRequestException('Base currency must be one of the selected market supported currencies.');
+      throw new BadRequestException(
+        'Base currency must be one of the selected market supported currencies.',
+      );
     }
 
     return {
@@ -582,7 +642,9 @@ export class TenantsService {
       locale: marketProfile.defaultLocale,
       taxLabel: marketProfile.taxLabel,
       supportedCurrencies,
-      paymentProviders: this.normalizedProviderCodes(this.jsonStringArray(marketProfile.paymentProvidersJson)),
+      paymentProviders: this.normalizedProviderCodes(
+        this.jsonStringArray(marketProfile.paymentProvidersJson),
+      ),
       invoiceCompliance: this.jsonObject(marketProfile.invoiceComplianceJson),
     };
   }
@@ -610,7 +672,8 @@ export class TenantsService {
     }
 
     const marketProfile =
-      tenant.marketProfile ?? (await this.prisma.marketProfile.findUnique({ where: { code: tenant.countryCode } }));
+      tenant.marketProfile ??
+      (await this.prisma.marketProfile.findUnique({ where: { code: tenant.countryCode } }));
 
     const settings = await this.prisma.tenantMarketSettings.create({
       data: {
@@ -622,7 +685,8 @@ export class TenantsService {
         locale: marketProfile?.defaultLocale ?? 'en-NG',
         taxLabel: marketProfile?.taxLabel,
         supportedCurrenciesJson: [tenant.baseCurrency],
-        enabledPaymentProvidersJson: this.jsonStringArray(marketProfile?.paymentProvidersJson) ?? [],
+        enabledPaymentProvidersJson:
+          this.jsonStringArray(marketProfile?.paymentProvidersJson) ?? [],
         invoiceComplianceJson: marketProfile?.invoiceComplianceJson ?? {},
       },
       include: { marketProfile: true },
@@ -688,7 +752,9 @@ export class TenantsService {
     return value;
   }
 
-  private inputJsonObject(value: Record<string, unknown> | undefined): Prisma.InputJsonObject | undefined {
+  private inputJsonObject(
+    value: Record<string, unknown> | undefined,
+  ): Prisma.InputJsonObject | undefined {
     if (!value) {
       return undefined;
     }
@@ -770,7 +836,9 @@ export class TenantsService {
     });
 
     if (activeWarehouses > 0) {
-      throw new BadRequestException('Deactivate or reassign active warehouses before deactivating this branch.');
+      throw new BadRequestException(
+        'Deactivate or reassign active warehouses before deactivating this branch.',
+      );
     }
 
     const branch = await this.prisma.branch.update({

@@ -1,9 +1,21 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'crypto';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { AllowScopedLocations } from '../common/decorators/require-all-locations.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto';
@@ -16,7 +28,10 @@ import { TenantsService } from './tenants.service';
 
 @Controller('tenants')
 export class TenantsController {
-  constructor(private readonly tenants: TenantsService, private readonly config: ConfigService) {}
+  constructor(
+    private readonly tenants: TenantsService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Post('provision')
   provisionTenant(
@@ -25,7 +40,9 @@ export class TenantsController {
   ) {
     const expectedToken = this.config.get<string>('TENANT_PROVISIONING_TOKEN');
     if (expectedToken) {
-      const suppliedHash = createHash('sha256').update(suppliedToken ?? '').digest();
+      const suppliedHash = createHash('sha256')
+        .update(suppliedToken ?? '')
+        .digest();
       const expectedHash = createHash('sha256').update(expectedToken).digest();
       if (!timingSafeEqual(suppliedHash, expectedHash)) {
         throw new UnauthorizedException('Workspace provisioning is unavailable.');
@@ -37,6 +54,7 @@ export class TenantsController {
   }
 
   @Get('current/structure')
+  @AllowScopedLocations()
   @UseGuards(AccessGuard)
   @RequirePermission('tenant.structure.manage')
   getStructure(@Req() request: Request) {
@@ -67,10 +85,7 @@ export class TenantsController {
   @Patch('current/market-settings')
   @UseGuards(AccessGuard)
   @RequirePermission('tenant.structure.manage')
-  updateMarketSettings(
-    @Req() request: Request,
-    @Body() dto: UpdateTenantMarketSettingsDto,
-  ) {
+  updateMarketSettings(@Req() request: Request, @Body() dto: UpdateTenantMarketSettingsDto) {
     return this.tenants.updateMarketSettings(tenantContextFromRequest(request), dto);
   }
 
@@ -89,7 +104,11 @@ export class TenantsController {
     @Param('documentType') documentType: string,
     @Body() dto: UpdateDocumentSequenceDto,
   ) {
-    return this.tenants.updateDocumentSequence(tenantContextFromRequest(request), documentType, dto);
+    return this.tenants.updateDocumentSequence(
+      tenantContextFromRequest(request),
+      documentType,
+      dto,
+    );
   }
 
   @Post('current/branches')

@@ -5,6 +5,21 @@ import { PrismaService } from '../database/prisma.service';
 import { IdempotencyInterceptor } from './idempotency.interceptor';
 
 describe('Workflow request recovery', () => {
+  it('does not replay a response after the actor loses a location assignment', async () => {
+    const { run } = setup();
+    const handler = { handle: jest.fn(() => of({ id: 'movement-1' })) };
+    const original = request();
+    Object.assign(original.auth, {
+      locationAccess: { allLocations: false, branchIds: ['branch'], warehouseIds: ['warehouse'] },
+    });
+    await run(original, handler);
+    const restricted = request();
+    Object.assign(restricted.auth, {
+      locationAccess: { allLocations: false, branchIds: ['branch'], warehouseIds: [] },
+    });
+    await expect(run(restricted, handler)).rejects.toThrow('different action');
+    expect(handler.handle).toHaveBeenCalledTimes(1);
+  });
   const request = () => ({
     headers: { 'idempotency-key': '12345678-1234-1234-1234-123456789abc' },
     auth: { tenantId: 'tenant', userId: 'actor' },

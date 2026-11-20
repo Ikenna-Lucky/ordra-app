@@ -1,5 +1,9 @@
 export const ORDRA_PERMISSIONS = [
   {
+    key: 'locations.all',
+    description: 'Access all branches and warehouses, subject to action permissions.',
+  },
+  {
     key: 'tenant.structure.manage',
     description: 'Manage tenant branches, warehouses and operating structure.',
   },

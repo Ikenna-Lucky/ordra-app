@@ -39,6 +39,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
       .update(
         JSON.stringify({
           actor: request.auth!.userId,
+          locationAccess: request.auth!.locationAccess
+            ? {
+                allLocations: request.auth!.locationAccess.allLocations,
+                branchIds: [...request.auth!.locationAccess.branchIds].sort(),
+                warehouseIds: [...request.auth!.locationAccess.warehouseIds].sort(),
+              }
+            : undefined,
           method: request.method,
           url: request.originalUrl,
           body: request.body as unknown,

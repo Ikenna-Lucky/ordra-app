@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { RequireAllLocations } from '../common/decorators/require-all-locations.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
@@ -15,6 +16,7 @@ import { SetPostingAccountDto } from './dto/set-posting-account.dto';
 import { FinanceService } from './finance.service';
 
 @UseGuards(AccessGuard)
+@RequireAllLocations()
 @Controller('finance')
 export class FinanceController {
   constructor(private readonly finance: FinanceService) {}

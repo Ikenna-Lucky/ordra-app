@@ -12,6 +12,7 @@ import { PrismaService } from '../database/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { WorkersService } from '../workers/workers.service';
 import { TenantRecordsExportService } from './tenant-records-export.service';
+import { assertAllLocations, membershipLocationAccess } from '../tenancy/location-access';
 
 @Injectable()
 export class ExportWorkerService implements OnModuleInit {
@@ -44,6 +45,35 @@ export class ExportWorkerService implements OnModuleInit {
     }
 
     const tenantId = job.tenantId;
+
+    const actor = job.createdByUserId
+      ? await this.prisma.membership.findFirst({
+          where: {
+            tenantId,
+            userId: job.createdByUserId,
+            status: 'ACTIVE',
+            tenant: { status: 'ACTIVE' },
+          },
+          include: {
+            roles: {
+              include: { role: { include: { permissions: { include: { permission: true } } } } },
+            },
+          },
+        })
+      : null;
+    if (
+      !actor ||
+      !actor.roles.some(
+        ({ role }) =>
+          role.tenantId === tenantId &&
+          role.permissions.some(({ permission }) =>
+            ['exports.manage', 'operations.data_export.manage'].includes(permission.key),
+          ),
+      )
+    ) {
+      throw new Error('Export requester no longer has permission to export tenant records.');
+    }
+    assertAllLocations({ tenantId, locationAccess: membershipLocationAccess(tenantId, actor) });
 
     const claim = await this.prisma.$transaction(async (tx) => {
       const exportJob: Prisma.ExportJobGetPayload<{ include: { file: true } }> | null =
@@ -101,16 +131,29 @@ export class ExportWorkerService implements OnModuleInit {
     const expiresAt = this.addDays(now, this.exportExpiryDays);
     const isTenantRecords = exportJob.exportType === ExportType.TENANT_EXPORT;
     const filters = this.jsonObject(exportJob.filtersJson);
-    if (isTenantRecords && (filters.includeFiles === true ||
-      (filters.scope && typeof filters.scope === 'object' &&
-        !Array.isArray(filters.scope) && Object.keys(filters.scope).length > 0))) {
-      throw new Error('This tenant export supports all business records only; file contents and custom scopes are not supported.');
+    if (
+      isTenantRecords &&
+      (filters.includeFiles === true ||
+        (filters.scope &&
+          typeof filters.scope === 'object' &&
+          !Array.isArray(filters.scope) &&
+          Object.keys(filters.scope).length > 0))
+    ) {
+      throw new Error(
+        'This tenant export supports all business records only; file contents and custom scopes are not supported.',
+      );
     }
     const records = isTenantRecords
       ? await this.tenantRecords.create(tenantId, exportJob.id, now)
       : null;
-    const body = records ? records.createReadStream() : JSON.stringify(this.buildExportArtifact(job, exportJob, now, expiresAt), null, 2);
-    const checksum = records?.checksum ?? createHash('sha256').update(body as string).digest('hex');
+    const body = records
+      ? records.createReadStream()
+      : JSON.stringify(this.buildExportArtifact(job, exportJob, now, expiresAt), null, 2);
+    const checksum =
+      records?.checksum ??
+      createHash('sha256')
+        .update(body as string)
+        .digest('hex');
     const storageKey = `tenants/${tenantId}/exports/${exportJob.id}.json`;
     const fileName = this.exportFileName(exportJob);
     const sizeBytes = records?.sizeBytes ?? Buffer.byteLength(body as string, 'utf8');
@@ -118,8 +161,11 @@ export class ExportWorkerService implements OnModuleInit {
     let storageResult;
     try {
       storageResult = await this.storage.putObject({
-        storageKey, body, contentLength: sizeBytes,
-        mimeType: 'application/json', checksum,
+        storageKey,
+        body,
+        contentLength: sizeBytes,
+        mimeType: 'application/json',
+        checksum,
       });
     } finally {
       if (records && typeof body !== 'string') {
@@ -183,7 +229,9 @@ export class ExportWorkerService implements OnModuleInit {
             sizeBytes,
             checksum,
             storageProvider: storageResult.provider,
-            artifactKind: isTenantRecords ? 'TENANT_BUSINESS_RECORDS' : 'EXPORT_ARTIFACT_PLACEHOLDER',
+            artifactKind: isTenantRecords
+              ? 'TENANT_BUSINESS_RECORDS'
+              : 'EXPORT_ARTIFACT_PLACEHOLDER',
             counts: records?.counts ?? {},
             expiresAt: expiresAt.toISOString(),
           },

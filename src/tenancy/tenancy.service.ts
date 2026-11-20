@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { LocationAccess } from './location-access';
 
 export type TenantContext = {
   tenantId: string;
@@ -6,6 +7,7 @@ export type TenantContext = {
   warehouseId?: string;
   userId?: string;
   membershipId?: string;
+  locationAccess?: LocationAccess;
 };
 
 @Injectable()
@@ -21,6 +23,7 @@ export class TenancyService {
       warehouseId: context.warehouseId,
       userId: context.userId,
       membershipId: context.membershipId,
+      locationAccess: context.locationAccess,
     };
   }
 }
