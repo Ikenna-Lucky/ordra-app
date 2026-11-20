@@ -52,7 +52,11 @@ describe('Workflow request recovery', () => {
     const run = (req: ReturnType<typeof request>, handler: { handle: jest.Mock }) =>
       lastValueFrom(
         interceptor.intercept(
-          { switchToHttp: () => ({ getRequest: () => req }) } as unknown as ExecutionContext,
+          {
+            switchToHttp: () => ({ getRequest: () => req }),
+            getHandler: () => handler.handle,
+            getClass: () => Object,
+          } as unknown as ExecutionContext,
           handler,
         ),
       );

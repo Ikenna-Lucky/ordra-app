@@ -28,7 +28,7 @@ consolidation need separate scope decisions.
 | SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                  |
 | SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                  |
 | DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                  |
-| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | In progress; revision checks verified |
+| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | In progress; manual recovery |
 | DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Open                              |
 | FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required      |
 | FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                        | Open                              |
@@ -287,3 +287,35 @@ DATA-02 remains open for mandatory posting idempotency and uncertain-outcome
 recovery. Financial representation and period creation/close concurrency also
 remain in Step 3. This change covers sales and purchase order review commands;
 it does not establish version contracts for every other ERP document.
+
+## Step 3: mandatory posting keys and investigation
+
+Critical sales, purchasing, inventory and finance commands now declare mandatory
+idempotency explicitly at their handlers (36 endpoints). Missing keys fail before
+validation or execution. The existing interceptor still reserves keys uniquely
+per tenant, fingerprints the actor/action/location scope and replays completed
+responses. The frontend already persists these keys before sending mutations;
+no frontend change is required for this patch.
+
+New receipts retain actor, method and path for operator investigation. The
+additive migration leaves old receipts intact with null details. It was applied
+to ordra_test in the existing PostgreSQL container; development and production
+databases have not been migrated. A new read-only request lookup requires audit
+read permission and all-location access, enforces tenant scope and excludes
+business response bodies. The recovery procedure is in posting-recovery.md.
+
+Receipt completion still follows the business commit. An interrupted completion
+can leave a successful posting marked IN_PROGRESS. Such keys never expire, reset
+or execute again. Operators must reconcile the source, movements, journal and
+audit history before confirming the outcome. Automatic response reconstruction
+and audited in-product acknowledgement remain follow-up work for DATA-02; this
+patch does not claim those capabilities or close all of Step 3. Financial limits,
+rounding and period creation/close concurrency also remain open.
+
+Local verification on 20 November 2026: all 145 unit tests and all 72 PostgreSQL
+integration tests passed with no skips in their respective commands. The seven
+new API cases cover missing keys on all 36 handlers, simultaneous replay, payload
+and actor mismatch, permission/location revocation, tenant-safe investigation,
+legacy receipts and a committed stock posting whose receipt-completion write
+is forced to fail. Lint, typecheck, schema validation and build passed. All 49
+migrations are applied to ordra_test. Hosted CI for this patch remains pending.

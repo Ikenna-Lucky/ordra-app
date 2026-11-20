@@ -6,24 +6,38 @@ import {
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { from, lastValueFrom } from 'rxjs';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { PrismaService } from '../database/prisma.service';
+import { REQUIRE_IDEMPOTENCY } from './require-idempotency.decorator';
 
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reflector: Reflector = new Reflector(),
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const key = request.headers['idempotency-key'];
+    const required = this.reflector.getAllAndOverride<boolean>(REQUIRE_IDEMPOTENCY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (required && !key) {
+      throw new BadRequestException({
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+        message: 'An Idempotency-Key header is required for this action.',
+      });
+    }
     if (
       !request.auth ||
       !['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method) ||
-      !/^\/api\/(sales|purchasing|inventory|finance)(\/|$)/.test(request.path) ||
+      (!required && !/^\/api\/(sales|purchasing|inventory|finance)(\/|$)/.test(request.path)) ||
       !key
     )
       return next.handle();
@@ -53,7 +67,16 @@ export class IdempotencyInterceptor implements NestInterceptor {
       )
       .digest('hex');
     try {
-      await this.prisma.idempotencyKey.create({ data: { tenantId, key, requestHash } });
+      await this.prisma.idempotencyKey.create({
+        data: {
+          tenantId,
+          key,
+          requestHash,
+          actorId: request.auth!.userId,
+          requestMethod: request.method,
+          requestPath: request.path,
+        },
+      });
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002')
         throw error;

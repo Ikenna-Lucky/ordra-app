@@ -2342,15 +2342,18 @@ model PurchaseOrderApprovalEvent {
 }
 
 model IdempotencyKey {
-  id           String            @id @default(uuid())
-  tenantId     String
-  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  key          String
-  requestHash  String
-  responseBody Json?
-  status       IdempotencyStatus @default(IN_PROGRESS)
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime          @updatedAt
+  id            String            @id @default(uuid())
+  tenantId      String
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  key           String
+  requestHash   String
+  actorId       String?
+  requestMethod String?
+  requestPath   String?
+  responseBody  Json?
+  status        IdempotencyStatus @default(IN_PROGRESS)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
 
   @@unique([tenantId, key])
   @@index([tenantId, status])

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { RequireAllLocations } from '../common/decorators/require-all-locations.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
@@ -50,6 +51,7 @@ export class FinanceController {
   }
 
   @Post('periods/:periodId/lock')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   lockAccountingPeriod(@Req() request: Request, @Param('periodId') periodId: string) {
     return this.finance.lockAccountingPeriod(tenantContextFromRequest(request), periodId);
@@ -102,6 +104,7 @@ export class FinanceController {
   }
 
   @Post('bank-statements/:statementId/lines/:lineId/matches')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   matchBankStatementLine(
     @Req() request: Request,
@@ -134,6 +137,7 @@ export class FinanceController {
   }
 
   @Post('bank-statements/:statementId/lines/:lineId/matches/:matchId/reverse')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   reverseBankReconciliationMatch(
     @Req() request: Request,
@@ -158,12 +162,14 @@ export class FinanceController {
   }
 
   @Post('journals/:journalId/post')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   postJournal(@Req() request: Request, @Param('journalId') journalId: string) {
     return this.finance.postJournal(tenantContextFromRequest(request), journalId);
   }
 
   @Post('journals/:journalId/reverse')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   reverseJournal(
     @Req() request: Request,

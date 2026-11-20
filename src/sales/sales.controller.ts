@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { OrderVersionDto } from '../common/dto/order-version.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
@@ -68,6 +69,7 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/submit')
+  @RequireIdempotency()
   @RequirePermission('sales.orders.manage')
   submitOrder(
     @Req() request: Request,
@@ -78,6 +80,7 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/cancel')
+  @RequireIdempotency()
   @RequirePermission('sales.orders.manage')
   cancelOrder(
     @Req() request: Request,
@@ -88,6 +91,7 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/approve')
+  @RequireIdempotency()
   @RequirePermission('sales.orders.approve')
   approveOrder(
     @Req() request: Request,
@@ -98,6 +102,7 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/reject')
+  @RequireIdempotency()
   @RequirePermission('sales.orders.approve')
   rejectOrder(
     @Req() request: Request,
@@ -108,6 +113,7 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/return')
+  @RequireIdempotency()
   @RequirePermission('sales.orders.approve')
   returnOrder(
     @Req() request: Request,
@@ -118,12 +124,14 @@ export class SalesController {
   }
 
   @Post('orders/:orderId/reserve')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   reserveApprovedOrder(@Req() request: Request, @Param('orderId') orderId: string) {
     return this.sales.reserveApprovedOrder(tenantContextFromRequest(request), orderId);
   }
 
   @Post('orders/:orderId/dispatch')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   dispatchReservedOrder(
     @Req() request: Request,
@@ -152,6 +160,7 @@ export class SalesController {
   }
 
   @Post('credit-notes/:creditNoteId/post')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   postCreditNote(@Req() request: Request, @Param('creditNoteId') creditNoteId: string) {
     return this.sales.postCreditNote(tenantContextFromRequest(request), creditNoteId);
@@ -188,6 +197,7 @@ export class SalesController {
   }
 
   @Post('returns/:returnId/receive')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   receiveCustomerReturn(
     @Req() request: Request,
@@ -198,6 +208,7 @@ export class SalesController {
   }
 
   @Post('returns/:returnId/credit-note')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   generateCreditNoteFromReturn(
     @Req() request: Request,
@@ -218,12 +229,14 @@ export class SalesController {
   }
 
   @Post('invoices/:invoiceId/post')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   postInvoice(@Req() request: Request, @Param('invoiceId') invoiceId: string) {
     return this.sales.postInvoice(tenantContextFromRequest(request), invoiceId);
   }
 
   @Post('invoices/:invoiceId/payments')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   recordInvoicePayment(
     @Req() request: Request,
@@ -234,6 +247,7 @@ export class SalesController {
   }
 
   @Post('dispatches/:dispatchId/invoice')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   generateInvoiceFromDispatch(
     @Req() request: Request,

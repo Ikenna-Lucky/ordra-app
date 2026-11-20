@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { OrderVersionDto } from '../common/dto/order-version.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
@@ -83,6 +84,7 @@ export class PurchasingController {
   }
 
   @Post('supplier-bills/:billId/post')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   postSupplierBill(
     @Req() request: Request,
@@ -93,6 +95,7 @@ export class PurchasingController {
   }
 
   @Post('supplier-bills/:billId/payments')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   recordSupplierPayment(
     @Req() request: Request,
@@ -123,6 +126,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/submit')
+  @RequireIdempotency()
   @RequirePermission('purchasing.orders.manage')
   submitOrder(
     @Req() request: Request,
@@ -133,6 +137,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/cancel')
+  @RequireIdempotency()
   @RequirePermission('purchasing.orders.manage')
   cancelOrder(
     @Req() request: Request,
@@ -143,6 +148,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/approve')
+  @RequireIdempotency()
   @RequirePermission('purchasing.orders.approve')
   approveOrder(
     @Req() request: Request,
@@ -153,6 +159,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/reject')
+  @RequireIdempotency()
   @RequirePermission('purchasing.orders.approve')
   rejectOrder(
     @Req() request: Request,
@@ -163,6 +170,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/return')
+  @RequireIdempotency()
   @RequirePermission('purchasing.orders.approve')
   returnOrder(
     @Req() request: Request,
@@ -173,6 +181,7 @@ export class PurchasingController {
   }
 
   @Post('orders/:orderId/receive')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   receiveOrder(
     @Req() request: Request,
@@ -183,6 +192,7 @@ export class PurchasingController {
   }
 
   @Post('receipts/:receiptId/bill')
+  @RequireIdempotency()
   @RequirePermission('finance.ledger.manage')
   generateSupplierBillFromReceipt(
     @Req() request: Request,

@@ -269,3 +269,27 @@ stale version returns HTTP 409 without changing the order or decision history.
 Reload and review the latest document before retrying. Each successful command
 increments version once. Order creation does not require expectedVersion.
 Deploy the matching ordra-web client with this API change.
+
+### Posting request keys
+
+The stock, sales, purchasing and finance posting commands marked with
+`@RequireIdempotency()` require an `Idempotency-Key` header (16–100 ASCII
+letters, digits or hyphens; a UUID is suitable). This includes order review
+commands, reservations/releases, dispatches/receipts/returns, document generation
+from posted sources, invoice/bill/credit posting, payments, counts, quarantine,
+period locking, bank matches/reversals and journal posting/reversal. Draft creation
+and ordinary draft edits retain optional-key support.
+
+Missing keys return HTTP 400 with `IDEMPOTENCY_KEY_REQUIRED`. Reuse the same key,
+actor, method, URL and original payload after a timeout. A completed response is
+replayed; an unresolved request returns HTTP 409 `OUTCOME_UNCONFIRMED`. Changing
+the action or actor returns `IDEMPOTENCY_MISMATCH`. Permissions are checked
+before replay, and changed location assignments invalidate the fingerprint.
+The existing ordra-web mutation recovery client already supplies and preserves
+these keys. Other clients must be updated before rollout.
+
+Administrators with `audit.events.read` and all-location access can investigate
+`GET /api/idempotency/requests/:key`. Follow the
+[posting recovery runbook](docs/posting-recovery.md) for uncertain outcomes.
+This read-only endpoint cannot reset or rerun a posting. Apply the additive
+`20261120180000_posting_request_details` migration before starting this API.

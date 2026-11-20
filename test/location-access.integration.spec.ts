@@ -1,3 +1,6 @@
+import { IdempotencyController } from '../src/idempotency/idempotency.controller';
+import { IdempotencyService } from '../src/idempotency/idempotency.service';
+import { idempotencyInterceptorProvider } from '../src/idempotency/idempotency.interceptor';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
@@ -76,6 +79,7 @@ run('Location access through the API (PostgreSQL)', () => {
     const finance = new FinanceService(db);
     const module = await Test.createTestingModule({
       controllers: [
+        IdempotencyController,
         SalesController,
         PurchasingController,
         InventoryController,
@@ -86,6 +90,9 @@ run('Location access through the API (PostgreSQL)', () => {
         TenantsController,
       ],
       providers: [
+        idempotencyInterceptorProvider,
+        { provide: IdempotencyService, useValue: new IdempotencyService(db) },
+        { provide: PrismaService, useValue: db },
         AccessGuard,
         SubscriptionAccessService,
         {
@@ -411,12 +418,19 @@ run('Location access through the API (PostgreSQL)', () => {
     await prisma?.$disconnect();
   });
 
-  async function request(path: string, method = 'GET', body?: unknown, token = restrictedToken) {
+  async function request(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    token = restrictedToken,
+    key: string | null = randomUUID(),
+  ) {
     const response = await fetch(baseUrl + path, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
+        ...(key ? { 'Idempotency-Key': key } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -675,5 +689,221 @@ run('Location access through the API (PostgreSQL)', () => {
         where: { roleId: restrictedRoleId, permission: { key: 'locations.all' } },
       }),
     ).toBe(0);
+  });
+  it.each([
+    [
+      'sales',
+      [
+        'orders/ID/submit',
+        'orders/ID/cancel',
+        'orders/ID/approve',
+        'orders/ID/reject',
+        'orders/ID/return',
+        'orders/ID/reserve',
+        'orders/ID/dispatch',
+        'credit-notes/ID/post',
+        'returns/ID/receive',
+        'returns/ID/credit-note',
+        'invoices/ID/post',
+        'invoices/ID/payments',
+        'dispatches/ID/invoice',
+      ],
+    ],
+    [
+      'purchasing',
+      [
+        'supplier-bills/ID/post',
+        'supplier-bills/ID/payments',
+        'orders/ID/submit',
+        'orders/ID/cancel',
+        'orders/ID/approve',
+        'orders/ID/reject',
+        'orders/ID/return',
+        'orders/ID/receive',
+        'receipts/ID/bill',
+      ],
+    ],
+    [
+      'inventory',
+      [
+        'adjustments',
+        'reservations',
+        'reservations/ID/release',
+        'transfers/ID/dispatch',
+        'transfers/ID/receive',
+        'quarantine',
+        'quarantine/release',
+        'counts/ID/submit',
+        'counts/ID/post',
+      ],
+    ],
+    [
+      'finance',
+      [
+        'periods/ID/lock',
+        'bank-statements/ID/lines/ID/matches',
+        'bank-statements/ID/lines/ID/matches/ID/reverse',
+        'journals/ID/post',
+        'journals/ID/reverse',
+      ],
+    ],
+  ])('requires keys before executing %s posting commands', async (domain, routes) => {
+    const before = await prisma.idempotencyKey.count({ where: { tenantId } });
+    expect(await request('/inventory/adjustments', 'POST', {}, '', null)).toMatchObject({
+      status: 401,
+    });
+    expect(await request('/inventory/adjustments', 'POST', {}, adminToken, 'short')).toMatchObject({
+      status: 400,
+    });
+    for (const route of routes) {
+      expect(await request('/' + domain + '/' + route, 'POST', {}, adminToken, null)).toMatchObject(
+        { status: 400, body: { code: 'IDEMPOTENCY_KEY_REQUIRED' } },
+      );
+    }
+    expect(await prisma.idempotencyKey.count({ where: { tenantId } })).toBe(before);
+  });
+
+  it('executes a simultaneous stock request once and safely replays its saved response', async () => {
+    const key = randomUUID();
+    const body = {
+      warehouseId: warehouseA,
+      productId,
+      quantityDelta: 2,
+      sourceType: 'IDEMPOTENCY_QA',
+      sourceId: key,
+    };
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+      ),
+    );
+    const completed = results.filter((result) => result.status === 201);
+    expect(completed.length).toBeGreaterThan(0);
+    for (const result of results) {
+      if (result.status === 201) expect(result.body).toEqual(completed[0].body);
+      else expect(result).toMatchObject({ status: 409, body: { code: 'OUTCOME_UNCONFIRMED' } });
+    }
+    expect(await request('/inventory/adjustments', 'POST', body, restrictedToken, key)).toEqual(
+      completed[0],
+    );
+    expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(1);
+    expect(
+      await request(
+        '/inventory/adjustments',
+        'POST',
+        { ...body, quantityDelta: 3 },
+        restrictedToken,
+        key,
+      ),
+    ).toMatchObject({ status: 409, body: { code: 'IDEMPOTENCY_MISMATCH' } });
+    expect(await request('/inventory/adjustments', 'POST', body, adminToken, key)).toMatchObject({
+      status: 409,
+      body: { code: 'IDEMPOTENCY_MISMATCH' },
+    });
+    await prisma.membershipWarehouseScope.delete({
+      where: {
+        membershipId_warehouseId: { membershipId: restrictedMembershipId, warehouseId: warehouseA },
+      },
+    });
+    try {
+      expect(
+        await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+      ).toMatchObject({ status: 409, body: { code: 'IDEMPOTENCY_MISMATCH' } });
+    } finally {
+      await prisma.membershipWarehouseScope.create({
+        data: { membershipId: restrictedMembershipId, warehouseId: warehouseA },
+      });
+    }
+    const permission = await prisma.rolePermission.findFirstOrThrow({
+      where: { roleId: restrictedRoleId, permission: { key: 'inventory.manage' } },
+    });
+    await prisma.rolePermission.delete({
+      where: {
+        roleId_permissionId: { roleId: restrictedRoleId, permissionId: permission.permissionId },
+      },
+    });
+    try {
+      expect(
+        await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+      ).toMatchObject({ status: 403 });
+    } finally {
+      await prisma.rolePermission.create({ data: permission });
+    }
+    const inspected = await request('/idempotency/requests/' + key, 'GET', undefined, adminToken);
+    expect(inspected).toMatchObject({
+      status: 200,
+      body: {
+        key,
+        actorId: restrictedUserId,
+        requestPath: '/api/inventory/adjustments',
+        requestMethod: 'POST',
+        outcome: 'RESPONSE_SAVED',
+      },
+    });
+    expect(inspected.body).not.toHaveProperty('responseBody');
+    expect(inspected.body).not.toHaveProperty('requestHash');
+    expect(await request('/idempotency/requests/' + key)).toMatchObject({ status: 403 });
+    const otherTenant = await prisma.tenant.create({
+      data: { name: 'Other receipt QA', slug: randomUUID() },
+    });
+    const foreignKey = randomUUID();
+    await prisma.idempotencyKey.create({
+      data: { tenantId: otherTenant.id, key: foreignKey, requestHash: 'foreign' },
+    });
+    expect(
+      await request('/idempotency/requests/' + foreignKey, 'GET', undefined, adminToken),
+    ).toMatchObject({ status: 404 });
+  });
+
+  it('never re-executes a posting after its business commit succeeds but receipt storage fails', async () => {
+    const key = randomUUID();
+    const body = {
+      warehouseId: warehouseA,
+      productId,
+      quantityDelta: 1,
+      sourceType: 'IDEMPOTENCY_QA',
+      sourceId: key,
+    };
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION qa_reject_receipt_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW."key" = '${key}' AND NEW."status" = 'COMPLETED' THEN RAISE EXCEPTION 'qa receipt failure'; END IF; RETURN NEW; END; $$;`);
+    await prisma.$executeRawUnsafe(
+      'CREATE TRIGGER qa_reject_receipt_completion_before_update BEFORE UPDATE ON "IdempotencyKey" FOR EACH ROW EXECUTE FUNCTION qa_reject_receipt_completion()',
+    );
+    try {
+      expect(
+        await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+      ).toMatchObject({ status: 500 });
+      expect(
+        await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+      ).toMatchObject({ status: 409, body: { code: 'OUTCOME_UNCONFIRMED' } });
+      expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(1);
+      expect(
+        await request('/idempotency/requests/' + key, 'GET', undefined, adminToken),
+      ).toMatchObject({ status: 200, body: { outcome: 'UNCONFIRMED', status: 'IN_PROGRESS' } });
+    } finally {
+      await prisma.$executeRawUnsafe(
+        'DROP TRIGGER qa_reject_receipt_completion_before_update ON "IdempotencyKey"',
+      );
+      await prisma.$executeRawUnsafe('DROP FUNCTION qa_reject_receipt_completion()');
+    }
+    expect(
+      await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
+    ).toMatchObject({ status: 409, body: { code: 'OUTCOME_UNCONFIRMED' } });
+    expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(1);
+  });
+
+  it('keeps failed and legacy receipts unconfirmed rather than treating them as safe to retry', async () => {
+    for (const status of ['FAILED', 'IN_PROGRESS'] as const) {
+      const key = randomUUID();
+      await prisma.idempotencyKey.create({
+        data: { tenantId, key, requestHash: 'legacy', status },
+      });
+      expect(
+        await request('/idempotency/requests/' + key, 'GET', undefined, adminToken),
+      ).toMatchObject({
+        status: 200,
+        body: { outcome: 'UNCONFIRMED', actorId: null, requestPath: null },
+      });
+    }
   });
 });

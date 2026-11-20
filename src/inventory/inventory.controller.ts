@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateStockCountDto } from './dto/create-stock-count.dto';
@@ -30,6 +31,7 @@ export class InventoryController {
   }
 
   @Post('adjustments')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   postAdjustment(@Req() request: Request, @Body() dto: PostStockAdjustmentDto) {
     return this.inventory.postAdjustment(tenantContextFromRequest(request), dto);
@@ -42,12 +44,14 @@ export class InventoryController {
   }
 
   @Post('reservations')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   reserveStock(@Req() request: Request, @Body() dto: CreateStockReservationDto) {
     return this.inventory.reserveStock(tenantContextFromRequest(request), dto);
   }
 
   @Post('reservations/:reservationId/release')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   releaseReservation(
     @Req() request: Request,
@@ -70,24 +74,28 @@ export class InventoryController {
   }
 
   @Post('transfers/:transferId/dispatch')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   dispatchTransfer(@Req() request: Request, @Param('transferId') transferId: string) {
     return this.inventory.dispatchTransfer(tenantContextFromRequest(request), transferId);
   }
 
   @Post('transfers/:transferId/receive')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   receiveTransfer(@Req() request: Request, @Param('transferId') transferId: string) {
     return this.inventory.receiveTransfer(tenantContextFromRequest(request), transferId);
   }
 
   @Post('quarantine')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   quarantineStock(@Req() request: Request, @Body() dto: QuarantineStockDto) {
     return this.inventory.quarantineStock(tenantContextFromRequest(request), dto);
   }
 
   @Post('quarantine/release')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   releaseQuarantinedStock(@Req() request: Request, @Body() dto: QuarantineStockDto) {
     return this.inventory.releaseQuarantinedStock(tenantContextFromRequest(request), dto);
@@ -122,12 +130,14 @@ export class InventoryController {
   }
 
   @Post('counts/:countId/submit')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   submitStockCount(@Req() request: Request, @Param('countId') countId: string) {
     return this.inventory.submitStockCount(tenantContextFromRequest(request), countId);
   }
 
   @Post('counts/:countId/post')
+  @RequireIdempotency()
   @RequirePermission('inventory.manage')
   postStockCount(@Req() request: Request, @Param('countId') countId: string) {
     return this.inventory.postStockCount(tenantContextFromRequest(request), countId);
