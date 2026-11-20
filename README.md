@@ -252,3 +252,20 @@ The bootstrap provisioning endpoint is intentionally open for local setup. Produ
 `POST /api/operations/tenant-export` exports the tenant profile and the explicitly reviewed ERP business tables in `src/exports/tenant-records-export.service.ts`. Each table is read in ID order with tenant filtering inside one repeatable-read database transaction. The JSON includes table counts and encodes decimal values as strings. A completed job provides a short-lived download URL through private S3-compatible storage; the worker fails if persistence fails. `includeFiles: true` and nonempty custom `scope` are rejected because those options are not implemented.
 
 This is a portable **business-record extract**, not a database backup or restore package. It excludes authentication, role and permission state, audit and platform records, stored file contents, and restore instructions. Other `/api/exports` types still generate metadata-only manifests. The export has a 512 MB artifact limit and a five-minute snapshot transaction limit; exceeding either fails the job without publishing a partial file. Configure persistent private storage and its lifecycle policy before offering exports. Validate downloaded content in an isolated environment before relying on this path for production data portability.
+
+### Order revision contract
+
+Sales and purchase orders return a numeric version. Draft PATCH requests and
+POST requests to submit, cancel, approve, reject or return must include
+expectedVersion in the JSON body, for example:
+
+```json
+{ "expectedVersion": 2, "decisionNote": "Pricing checked" }
+```
+
+Only approval decisions accept decisionNote. Use the version from the document
+the user actually reviewed. A missing or invalid version returns HTTP 400; a
+stale version returns HTTP 409 without changing the order or decision history.
+Reload and review the latest document before retrying. Each successful command
+increments version once. Order creation does not require expectedVersion.
+Deploy the matching ordra-web client with this API change.

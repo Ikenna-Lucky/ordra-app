@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
+import { OrderVersionDto } from '../common/dto/order-version.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
@@ -68,14 +69,22 @@ export class SalesController {
 
   @Post('orders/:orderId/submit')
   @RequirePermission('sales.orders.manage')
-  submitOrder(@Req() request: Request, @Param('orderId') orderId: string) {
-    return this.sales.submitOrder(tenantContextFromRequest(request), orderId);
+  submitOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: OrderVersionDto,
+  ) {
+    return this.sales.submitOrder(tenantContextFromRequest(request), orderId, dto);
   }
 
   @Post('orders/:orderId/cancel')
   @RequirePermission('sales.orders.manage')
-  cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
-    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId);
+  cancelOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: OrderVersionDto,
+  ) {
+    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId, dto);
   }
 
   @Post('orders/:orderId/approve')

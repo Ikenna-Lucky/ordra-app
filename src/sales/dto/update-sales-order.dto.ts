@@ -10,8 +10,9 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CreateSalesOrderLineDto } from './create-sales-order.dto';
+import { OrderVersionDto } from '../../common/dto/order-version.dto';
 
-export class UpdateSalesOrderDto {
+export class UpdateSalesOrderDto extends OrderVersionDto {
   @IsOptional()
   @IsUUID()
   customerId?: string;

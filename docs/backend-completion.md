@@ -28,7 +28,7 @@ consolidation need separate scope decisions.
 | SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                  |
 | SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                  |
 | DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                  |
-| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | Open                              |
+| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | In progress; revision checks verified |
 | DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Open                              |
 | FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required      |
 | FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                        | Open                              |
@@ -255,3 +255,35 @@ and period creation/close concurrency remain open. Existing serializable command
 may reject a concurrent request; consistent conflict responses and recovery belong
 to DATA-02. This patch does not reconcile previously corrupted stock or finalize
 stock valuation and accounting policy.
+
+## Step 3: reviewed order revisions
+
+Sales and purchase order draft edits, submission, cancellation and approval
+decisions now require the version the user reviewed. The transaction claims that
+version and state before changing lines or adding decision history. Competing
+commands return HTTP 409; failed audits roll back the claim and all business
+changes. A return/edit/resubmit cycle requires a fresh review even though the
+order reaches the same pending status again.
+
+The frontend sends the loaded version and retains the returned version after a
+successful edit. A conflict displays the API's reload-and-review message without
+automatically retrying an approval against content the user has not seen. This
+is a coordinated API/client change: older clients that omit expectedVersion
+receive HTTP 400. No schema migration is required.
+
+Local PostgreSQL verification on 20 November 2026: all eight integration suites
+passed (65 tests, no skips), including 18 new service regression cases and two
+API cases covering mandatory versions, stale conflicts and successful commands.
+The service cases exercise competing edits, edit/submit, duplicate submission,
+approve/reject, approve/cancel, resubmission and edit/approval audit rollback
+for both order types. Location restrictions remain covered through the API.
+All 145 unit tests passed; backend lint, typecheck and build passed. Frontend
+lint and typecheck passed. Its build compiled and generated pages, then exited
+with a security advisory for the installed Next.js version; the framework
+upgrade and a successful frontend production build remain outstanding. Browser
+interaction was not exercised. Hosted CI for this patch is still pending.
+
+DATA-02 remains open for mandatory posting idempotency and uncertain-outcome
+recovery. Financial representation and period creation/close concurrency also
+remain in Step 3. This change covers sales and purchase order review commands;
+it does not establish version contracts for every other ERP document.

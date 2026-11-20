@@ -1,3 +1,5 @@
+import { OrderVersionDto } from '../common/dto/order-version.dto';
+import { assertOrderVersion, orderChanged } from '../common/order-version';
 import {
   branchWhere,
   purchaseOrderLineWhere,
@@ -630,6 +632,8 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (order.status !== PurchaseOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft purchase orders can be updated.');
       }
@@ -650,6 +654,18 @@ export class PurchasingService {
         taxTotalMinor: order.taxTotalMinor,
         grandTotalMinor: order.grandTotalMinor,
       };
+
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
 
       if (dto.lines) {
         const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
@@ -681,7 +697,6 @@ export class PurchasingService {
           subtotalMinor: totals.subtotalMinor,
           taxTotalMinor: totals.taxTotalMinor,
           grandTotalMinor: totals.grandTotalMinor,
-          version: { increment: 1 },
         },
         include: this.orderInclude(),
       });
@@ -695,7 +710,7 @@ export class PurchasingService {
     });
   }
 
-  async submitOrder(context: TenantContext, orderId: string) {
+  async submitOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -706,6 +721,8 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (order.status !== PurchaseOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft purchase orders can be submitted.');
       }
@@ -714,12 +731,23 @@ export class PurchasingService {
         throw new BadRequestException('Purchase order must have at least one line.');
       }
 
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
+
       const updatedOrder = await tx.purchaseOrder.update({
         where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           status: PurchaseOrderStatus.AWAITING_APPROVAL,
           approvalStatus: PurchaseOrderApprovalStatus.PENDING,
-          version: { increment: 1 },
         },
         include: this.orderInclude(),
       });
@@ -732,7 +760,7 @@ export class PurchasingService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string) {
+  async cancelOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -741,6 +769,8 @@ export class PurchasingService {
       if (!order) {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
+
+      assertOrderVersion(order.version, dto.expectedVersion);
 
       if (
         order.status !== PurchaseOrderStatus.DRAFT &&
@@ -751,12 +781,23 @@ export class PurchasingService {
         );
       }
 
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
+
       const updatedOrder = await tx.purchaseOrder.update({
         where: { AND: purchaseOrderWhere(context), id: order.id },
         data: {
           status: PurchaseOrderStatus.CANCELLED,
           approvalStatus: PurchaseOrderApprovalStatus.NOT_REQUIRED,
-          version: { increment: 1 },
         },
         include: this.orderInclude(),
       });
@@ -1132,6 +1173,8 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (
         order.status !== PurchaseOrderStatus.AWAITING_APPROVAL ||
         order.approvalStatus !== PurchaseOrderApprovalStatus.PENDING
@@ -1140,6 +1183,18 @@ export class PurchasingService {
           'Only pending purchase orders can receive approval decisions.',
         );
       }
+
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: {
+          AND: purchaseOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
 
       const nextState = this.nextApprovalState(decision);
 
@@ -1158,7 +1213,6 @@ export class PurchasingService {
         data: {
           status: nextState.status,
           approvalStatus: nextState.approvalStatus,
-          version: { increment: 1 },
         },
         include: this.orderInclude(),
       });

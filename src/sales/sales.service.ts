@@ -1,3 +1,5 @@
+import { OrderVersionDto } from '../common/dto/order-version.dto';
+import { assertOrderVersion, orderChanged } from '../common/order-version';
 import {
   branchWhere,
   creditNoteWhere,
@@ -1354,6 +1356,8 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (order.status !== SalesOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft sales orders can be updated.');
       }
@@ -1381,6 +1385,18 @@ export class SalesService {
       const lineDrafts = dto.lines ? await this.buildLineDrafts(context, dto.lines, tx) : undefined;
       const totals = lineDrafts ? this.calculateTotals(lineDrafts) : undefined;
 
+      const claimed = await tx.salesOrder.updateMany({
+        where: {
+          AND: salesOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
+
       if (lineDrafts) {
         await tx.salesOrderLine.deleteMany({
           where: {
@@ -1405,7 +1421,6 @@ export class SalesService {
           subtotalMinor: totals?.subtotalMinor,
           taxTotalMinor: totals?.taxTotalMinor,
           grandTotalMinor: totals?.grandTotalMinor,
-          version: { increment: 1 },
           lines: lineDrafts ? { create: lineDrafts } : undefined,
         },
         include: {
@@ -1435,7 +1450,7 @@ export class SalesService {
     });
   }
 
-  async submitOrder(context: TenantContext, orderId: string) {
+  async submitOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findFirst({
         where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -1446,6 +1461,8 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (order.status !== SalesOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft sales orders can be submitted.');
       }
@@ -1454,12 +1471,23 @@ export class SalesService {
         throw new BadRequestException('Sales order must have at least one line before submission.');
       }
 
+      const claimed = await tx.salesOrder.updateMany({
+        where: {
+          AND: salesOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
+
       const updatedOrder = await tx.salesOrder.update({
         where: { AND: salesOrderWhere(context), id: order.id },
         data: {
           status: SalesOrderStatus.AWAITING_APPROVAL,
           approvalStatus: 'PENDING',
-          version: { increment: 1 },
         },
         include: {
           customer: true,
@@ -1484,7 +1512,7 @@ export class SalesService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string) {
+  async cancelOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.salesOrder.findFirst({
         where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -1494,6 +1522,8 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (
         order.status !== SalesOrderStatus.DRAFT &&
         order.status !== SalesOrderStatus.AWAITING_APPROVAL
@@ -1501,11 +1531,22 @@ export class SalesService {
         throw new BadRequestException('Only draft or awaiting approval orders can be cancelled.');
       }
 
+      const claimed = await tx.salesOrder.updateMany({
+        where: {
+          AND: salesOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
+
       const updatedOrder = await tx.salesOrder.update({
         where: { AND: salesOrderWhere(context), id: order.id },
         data: {
           status: SalesOrderStatus.CANCELLED,
-          version: { increment: 1 },
         },
         include: {
           customer: true,
@@ -2066,12 +2107,26 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
+      assertOrderVersion(order.version, dto.expectedVersion);
+
       if (
         order.status !== SalesOrderStatus.AWAITING_APPROVAL ||
         order.approvalStatus !== SalesOrderApprovalStatus.PENDING
       ) {
         throw new BadRequestException('Only pending sales orders can receive approval decisions.');
       }
+
+      const claimed = await tx.salesOrder.updateMany({
+        where: {
+          AND: salesOrderWhere(context),
+          id: order.id,
+          version: dto.expectedVersion,
+          status: order.status,
+          approvalStatus: order.approvalStatus,
+        },
+        data: { version: { increment: 1 } },
+      });
+      if (claimed.count !== 1) throw orderChanged();
 
       const nextState = this.nextApprovalState(decision);
 
@@ -2090,7 +2145,6 @@ export class SalesService {
         data: {
           status: nextState.status,
           approvalStatus: nextState.approvalStatus,
-          version: { increment: 1 },
         },
         include: {
           customer: true,

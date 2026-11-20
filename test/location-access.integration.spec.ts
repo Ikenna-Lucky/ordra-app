@@ -462,8 +462,8 @@ run('Location access through the API (PostgreSQL)', () => {
   it('hides out-of-scope IDs before reads or mutations and leaves records unchanged', async () => {
     for (const [path, method, body] of [
       [`/sales/orders/${hiddenOrder}`, 'GET', undefined],
-      [`/sales/orders/${hiddenOrder}/approve`, 'POST', {}],
-      [`/sales/orders/${hiddenOrder}`, 'PATCH', { dueDate: '2026-12-01' }],
+      [`/sales/orders/${hiddenOrder}/approve`, 'POST', { expectedVersion: 1 }],
+      [`/sales/orders/${hiddenOrder}`, 'PATCH', { dueDate: '2026-12-01', expectedVersion: 1 }],
       [`/sales/invoices/${hiddenInvoice}/post`, 'POST', {}],
       [`/sales/returns/${hiddenReturn}`, 'GET', undefined],
       [`/sales/credit-notes/${hiddenCredit}`, 'GET', undefined],
@@ -471,7 +471,7 @@ run('Location access through the API (PostgreSQL)', () => {
       [`/purchasing/orders/${hiddenPurchase}`, 'GET', undefined],
       [`/purchasing/supplier-bills/${hiddenBill}`, 'GET', undefined],
       [`/purchasing/payments/${hiddenSupplierPayment}`, 'GET', undefined],
-      [`/purchasing/orders/${hiddenPurchase}/approve`, 'POST', {}],
+      [`/purchasing/orders/${hiddenPurchase}/approve`, 'POST', { expectedVersion: 1 }],
       [`/inventory/transfers/${hiddenTransfer}/dispatch`, 'POST', {}],
       [`/inventory/counts/${hiddenCount}/post`, 'POST', {}],
       [`/inventory/counts/${hiddenCount}/lines/${hiddenCountLine}`, 'PATCH', { physicalQty: 0 }],
@@ -541,6 +541,51 @@ run('Location access through the API (PostgreSQL)', () => {
     expect(await request('/tenants/current/health-summary')).toMatchObject({ status: 403 });
   });
 
+  it.each(['sales', 'purchasing'])(
+    'requires the reviewed version for %s order commands',
+    async (kind) => {
+      const created = await request('/' + kind + '/orders', 'POST', {
+        [kind === 'sales' ? 'customerId' : 'supplierId']: customerId,
+        branchId: branchA,
+        warehouseId: warehouseA,
+        lines: [
+          {
+            productId,
+            orderedQty: 1,
+            [kind === 'sales' ? 'unitPriceMinor' : 'unitCostMinor']: 100,
+          },
+        ],
+      });
+      expect(created.status).toBe(201);
+      const order = created.body as { id: string; version: number };
+      const path = '/' + kind + '/orders/' + order.id;
+      for (const command of ['', '/submit', '/cancel', '/approve', '/reject', '/return']) {
+        for (const expectedVersion of [undefined, null, 0, -1, 1.5, '1', 2147483647]) {
+          expect(
+            await request(path + command, command ? 'POST' : 'PATCH', { expectedVersion }),
+          ).toMatchObject({ status: 400 });
+        }
+      }
+      expect(await request(path, 'PATCH', { expectedVersion: order.version })).toMatchObject({
+        status: 200,
+        body: { version: order.version + 1 },
+      });
+      for (const command of ['', '/submit', '/cancel', '/approve', '/reject', '/return']) {
+        expect(
+          await request(path + command, command ? 'POST' : 'PATCH', {
+            expectedVersion: order.version,
+          }),
+        ).toMatchObject({ status: 409 });
+      }
+      expect(
+        await request(path + '/submit', 'POST', { expectedVersion: order.version + 1 }),
+      ).toMatchObject({ status: 201, body: { version: order.version + 2 } });
+      expect(
+        await request(path + '/approve', 'POST', { expectedVersion: order.version + 2 }),
+      ).toMatchObject({ status: 201, body: { version: order.version + 3, status: 'APPROVED' } });
+    },
+  );
+
   it('allows an assigned user to create, reserve, dispatch and invoice an order', async () => {
     const created = await request('/sales/orders', 'POST', {
       customerId,
@@ -549,11 +594,17 @@ run('Location access through the API (PostgreSQL)', () => {
       lines: [{ productId, orderedQty: 1, unitPriceMinor: 100 }],
     });
     expect(created.status).toBe(201);
-    const order = created.body as { id: string };
-    expect(await request(`/sales/orders/${order.id}/submit`, 'POST', {})).toMatchObject({
+    const order = created.body as { id: string; version: number };
+    expect(
+      await request(`/sales/orders/${order.id}/submit`, 'POST', { expectedVersion: order.version }),
+    ).toMatchObject({
       status: 201,
     });
-    expect(await request(`/sales/orders/${order.id}/approve`, 'POST', {})).toMatchObject({
+    expect(
+      await request(`/sales/orders/${order.id}/approve`, 'POST', {
+        expectedVersion: order.version + 1,
+      }),
+    ).toMatchObject({
       status: 201,
     });
     expect(await request(`/sales/orders/${order.id}/reserve`, 'POST', {})).toMatchObject({
