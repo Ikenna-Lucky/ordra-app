@@ -1,5 +1,15 @@
 import { StockMovementType } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class PostStockAdjustmentDto {
   @IsUUID()
@@ -10,6 +20,7 @@ export class PostStockAdjustmentDto {
 
   @Min(-999999999)
   @Max(999999999)
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 6 })
   quantityDelta!: number;
 
   @IsOptional()

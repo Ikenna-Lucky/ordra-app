@@ -1575,6 +1575,8 @@ export class SalesService {
 
         const shortages: ReservationShortage[] = [];
         const balanceByLineId = new Map<string, ReservationContext>();
+        const balanceByProductId = new Map<string, StockBalance>();
+        const remainingByProductId = new Map<string, Prisma.Decimal>();
 
         for (const line of stockedLines) {
           const requiredQty = line.baseQty.minus(line.reservedQty).minus(line.cancelledQty);
@@ -1583,16 +1585,18 @@ export class SalesService {
             continue;
           }
 
-          const balance = await tx.stockBalance.findUnique({
-            where: {
-              AND: warehouseRecordWhere(context),
-              tenantId_productId_warehouseId: {
-                tenantId: context.tenantId,
-                productId: line.productId,
-                warehouseId: order.warehouseId,
+          const balance =
+            balanceByProductId.get(line.productId) ??
+            (await tx.stockBalance.findUnique({
+              where: {
+                AND: warehouseRecordWhere(context),
+                tenantId_productId_warehouseId: {
+                  tenantId: context.tenantId,
+                  productId: line.productId,
+                  warehouseId: order.warehouseId,
+                },
               },
-            },
-          });
+            }));
 
           if (!balance) {
             shortages.push({
@@ -1604,7 +1608,11 @@ export class SalesService {
             continue;
           }
 
-          const availableQty = this.availableQuantity(balance);
+          balanceByProductId.set(line.productId, balance);
+          // Repeated commercial lines share the same warehouse stock, even when their prices differ.
+          const availableQty =
+            remainingByProductId.get(line.productId) ?? this.availableQuantity(balance);
+          remainingByProductId.set(line.productId, availableQty.minus(requiredQty));
           balanceByLineId.set(line.id, { balance, requiredQty, availableQty });
 
           if (availableQty.lt(requiredQty)) {
@@ -1658,6 +1666,8 @@ export class SalesService {
               'Stock balance changed while reserving order. Please retry.',
             );
           }
+          balance.reservedQty = balance.reservedQty.plus(requiredQty);
+          balance.version += 1;
 
           const reservation = await tx.stockReservation.create({
             data: {

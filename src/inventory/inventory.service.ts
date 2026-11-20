@@ -1021,11 +1021,28 @@ export class InventoryService {
     }
 
     const quantityDelta = new Prisma.Decimal(dto.quantityDelta);
+    if (!quantityDelta.isFinite() || quantityDelta.decimalPlaces() > 6) {
+      throw new BadRequestException(
+        'Adjustment quantity must be finite with at most six decimal places.',
+      );
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       await this.assertProduct(context, dto.productId, tx);
       await this.assertWarehouse(context, dto.warehouseId, tx);
 
+      // Create the row before locking it so simultaneous first adjustments share the same balance.
+      await tx.stockBalance.createMany({
+        data: {
+          tenantId: context.tenantId,
+          productId: dto.productId,
+          warehouseId: dto.warehouseId,
+        },
+        skipDuplicates: true,
+      });
+      await tx.$queryRaw`SELECT "id" FROM "StockBalance"
+        WHERE "tenantId" = ${context.tenantId} AND "productId" = ${dto.productId}
+          AND "warehouseId" = ${dto.warehouseId} FOR UPDATE`;
       const existingBalance = await tx.stockBalance.findUnique({
         where: {
           AND: warehouseRecordWhere(context),
@@ -1037,29 +1054,27 @@ export class InventoryService {
         },
       });
 
-      const nextOnHandQty = (existingBalance?.onHandQty ?? DECIMAL_ZERO).plus(quantityDelta);
+      if (!existingBalance)
+        throw new NotFoundException('Stock balance not found for this location.');
+      const nextOnHandQty = existingBalance.onHandQty.plus(quantityDelta);
 
       if (nextOnHandQty.lt(0)) {
         throw new BadRequestException('Stock adjustment would create negative on-hand quantity.');
       }
+      if (nextOnHandQty.lt(existingBalance.reservedQty.plus(existingBalance.quarantinedQty))) {
+        throw new BadRequestException(
+          'Stock adjustment cannot consume reserved or quarantined stock.',
+        );
+      }
 
-      const balance = await tx.stockBalance.upsert({
+      const balance = await tx.stockBalance.update({
         where: {
-          tenantId_productId_warehouseId: {
-            tenantId: context.tenantId,
-            productId: dto.productId,
-            warehouseId: dto.warehouseId,
-          },
+          id: existingBalance.id,
+          AND: warehouseRecordWhere(context),
         },
-        update: {
+        data: {
           onHandQty: nextOnHandQty,
           version: { increment: 1 },
-        },
-        create: {
-          tenantId: context.tenantId,
-          productId: dto.productId,
-          warehouseId: dto.warehouseId,
-          onHandQty: nextOnHandQty,
         },
       });
 

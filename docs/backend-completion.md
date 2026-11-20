@@ -19,7 +19,7 @@ consolidation need separate scope decisions.
 
 | ID       | Work package               | Acceptance criteria                                                                                                                                               | Status                            |
 | -------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                          | In progress                       |
+| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                          | Passed; user confirmed hosted CI  |
 | SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                              | Verified against local PostgreSQL |
 | SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                    | Verified locally; limits below    |
 | SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together  | Verified locally                  |
@@ -27,7 +27,7 @@ consolidation need separate scope decisions.
 | SEC-05   | Private report ownership   | Private reports, snapshots, files and job details remain owner-only; only creators can edit or archive definitions                                                | Verified locally                  |
 | SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                  |
 | SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                  |
-| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Open                              |
+| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                  |
 | DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | Open                              |
 | DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Open                              |
 | FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required      |
@@ -210,3 +210,48 @@ The two new migrations add persistent throttle buckets and replace the active
 report-name index. All 48 migrations are applied in `ordra_test` inside the existing
 PostgreSQL container. Development/production databases and deployed services have
 not been changed. Hosted CI and production rollout remain unverified.
+
+## Step 1 hosted CI result
+
+On 20 November 2026, the user confirmed that the Backend checks workflow passed
+after the lockfile repair at `8ecc268`. This closes BASE-01 and Step 1. Earlier
+statements about unverified hosted CI describe the evidence available at those
+earlier checkpoints; this confirmation supersedes them. The run URL was not
+provided. The new Step 3 patch still needs its own hosted CI run after push.
+
+## Step 3: stock adjustments and repeated product lines
+
+DATA-01 addressed two P1 defects: adjustments could overwrite a concurrent balance
+change or consume protected stock, and repeated sales product lines reused a stale
+balance/version during reservation.
+
+Adjustments now create a missing zero balance without duplicating it, lock that
+product/location row, and read the balance after taking the lock. Each accepted
+adjustment updates the balance, stock movement and audit event in one transaction.
+Reductions cannot leave on-hand quantity below reserved plus quarantined quantity.
+Invalid or failed first adjustments leave no empty balance row behind. Adjustment
+quantities must be finite and use no more than the six decimal places stored by
+PostgreSQL, avoiding silent quantity rounding on this path.
+
+Separate sales lines for the same product remain supported, including different
+prices and units. Reservation allocates one available-stock budget per product in
+base units, then advances the shared balance/version after each line is reserved.
+When combined demand exceeds availability, the order records a shortage without
+reserving part of it. Repeated purchase products already re-read their balance per
+receipt line; regression coverage now verifies that their quantities accumulate
+without merging commercial or receipt lines.
+
+Local PostgreSQL verification on 20 November 2026: all seven integration suites
+passed (45 tests, no skips), including twelve stock-integrity cases for existing
+and first balances, simultaneous reductions, protected quantities, audit rollback,
+unit conversions, repeated-product dispatch/receipt, competing reservations and an
+adjustment racing reservation. The tests use `ordra_test` in the existing container.
+All 145 unit tests across 42 suites passed, as did typecheck, lint and build.
+No migration is needed for this patch.
+
+This closes DATA-01, not all of Step 3. Conditional edit/submit/approval checks,
+mandatory posting idempotency, uncertain-outcome recovery, money limits/rounding
+and period creation/close concurrency remain open. Existing serializable commands
+may reject a concurrent request; consistent conflict responses and recovery belong
+to DATA-02. This patch does not reconcile previously corrupted stock or finalize
+stock valuation and accounting policy.
