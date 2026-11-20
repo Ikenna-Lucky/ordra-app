@@ -12,14 +12,25 @@ import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateDocumentTemplateDto } from './dto/create-document-template.dto';
 import { RequestDocumentRenderDto } from './dto/request-document-render.dto';
 import { UpdateDocumentTemplateDto } from './dto/update-document-template.dto';
+import { currentPermissions, requirePermissions } from '../access/current-permissions';
+import { documentPermission } from './document-access';
 
 @Injectable()
 export class DocumentRendersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  listDocumentRenders(context: TenantContext) {
+  async listDocumentRenders(context: TenantContext) {
+    const permissions = await currentPermissions(this.prisma, context);
+    requirePermissions(permissions, 'documents.manage', 'locations.all');
     return this.prisma.documentRender.findMany({
-      where: { tenantId: context.tenantId },
+      where: {
+        tenantId: context.tenantId,
+        entityType: {
+          in: Object.values(DocumentRenderEntityType).filter((type) =>
+            permissions.has(documentPermission(type)),
+          ),
+        },
+      },
       include: this.documentRenderInclude(),
       orderBy: { createdAt: 'desc' },
     });
@@ -35,11 +46,26 @@ export class DocumentRendersService {
       throw new NotFoundException('Document render not found for this tenant.');
     }
 
+    const permissions = await currentPermissions(this.prisma, context);
+    requirePermissions(
+      permissions,
+      'documents.manage',
+      'locations.all',
+      documentPermission(render.entityType),
+    );
+
     return render;
   }
 
   async requestDocumentRender(context: TenantContext, dto: RequestDocumentRenderDto) {
     return this.prisma.$transaction(async (tx) => {
+      const permissions = await currentPermissions(tx, context);
+      requirePermissions(
+        permissions,
+        'documents.manage',
+        'locations.all',
+        documentPermission(dto.entityType),
+      );
       await this.assertRenderableEntity(context, dto, tx);
       const localization = await this.tenantDocumentLocalization(context, tx);
 
@@ -162,13 +188,7 @@ export class DocumentRendersService {
       const nextVersion = dto.version ?? existing.version;
       const nextDocumentType = dto.documentType ?? existing.documentType;
 
-      await this.assertUniqueActiveTemplateVersion(
-        context,
-        nextName,
-        nextVersion,
-        existing.id,
-        tx,
-      );
+      await this.assertUniqueActiveTemplateVersion(context, nextName, nextVersion, existing.id, tx);
 
       if (dto.isDefault === true || (existing.isDefault && dto.documentType)) {
         await this.clearDefaultTemplate(context, nextDocumentType, existing.id, tx);
@@ -269,10 +289,7 @@ export class DocumentRendersService {
     };
   }
 
-  private async tenantDocumentLocalization(
-    context: TenantContext,
-    tx: Prisma.TransactionClient,
-  ) {
+  private async tenantDocumentLocalization(context: TenantContext, tx: Prisma.TransactionClient) {
     const settings = await tx.tenantMarketSettings.findUnique({
       where: { tenantId: context.tenantId },
       select: {
@@ -343,7 +360,9 @@ export class DocumentRendersService {
     });
 
     if (duplicate) {
-      throw new BadRequestException('An active document template with this name and version exists.');
+      throw new BadRequestException(
+        'An active document template with this name and version exists.',
+      );
     }
   }
 

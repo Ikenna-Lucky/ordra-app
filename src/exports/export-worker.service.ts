@@ -90,6 +90,19 @@ export class ExportWorkerService implements OnModuleInit {
       if (!exportJob) {
         throw new Error('Export job not found for claimed background job.');
       }
+      const required =
+        exportJob.exportType === ExportType.TENANT_EXPORT
+          ? 'operations.data_export.manage'
+          : 'exports.manage';
+      if (
+        !actor.roles.some(
+          ({ role }) =>
+            role.tenantId === tenantId &&
+            role.permissions.some(({ permission }) => permission.key === required),
+        )
+      ) {
+        throw new Error('Export requester no longer has the required export permission.');
+      }
 
       if (exportJob.status === ExportJobStatus.COMPLETED && exportJob.file) {
         return {

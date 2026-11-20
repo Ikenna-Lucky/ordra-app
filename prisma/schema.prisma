@@ -664,6 +664,14 @@ model Warehouse {
   @@index([tenantId, branchId])
 }
 
+model LoginThrottle {
+  key       String   @id
+  attempts  Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 model User {
   id                          String                       @id @default(uuid())
   email                       String                       @unique

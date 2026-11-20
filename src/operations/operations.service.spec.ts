@@ -203,6 +203,17 @@ describe('OperationsService', () => {
       tenantId: 'tenant_1',
       status: BackgroundJobStatus.FAILED,
       jobType: BackgroundJobType.EXPORT,
+      reportSnapshots: {
+        every: {
+          savedReport: {
+            tenantId: 'tenant_1',
+            status: 'ACTIVE',
+            OR: [{ isShared: true }, { createdByUserId: 'user_1' }],
+          },
+          reportKey: { in: [] },
+        },
+      },
+      documentRenders: { every: { tenantId: 'tenant_1', entityType: { in: [] } } },
     };
     expect(prisma.backgroundJob.findMany).toHaveBeenCalledWith({
       where,

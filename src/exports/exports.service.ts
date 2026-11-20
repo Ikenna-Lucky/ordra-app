@@ -5,12 +5,17 @@ import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { RequestExportDto } from './dto/request-export.dto';
 import { ListExportJobsQueryDto } from './dto/list-export-jobs-query.dto';
+import { currentPermissions, requirePermissions } from '../access/current-permissions';
 
 @Injectable()
 export class ExportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listExportJobs(context: TenantContext, query: ListExportJobsQueryDto, exportType?: ExportType) {
+  async listExportJobs(
+    context: TenantContext,
+    query: ListExportJobsQueryDto,
+    exportType?: ExportType,
+  ) {
     const where = { tenantId: context.tenantId, ...(exportType ? { exportType } : {}) };
     const pagination = paginationFromQuery({ page: query.page, pageSize: query.pageSize ?? 20 });
     const [items, total] = await this.prisma.$transaction([
@@ -40,6 +45,13 @@ export class ExportsService {
   }
 
   async requestExport(context: TenantContext, dto: RequestExportDto) {
+    if (dto.exportType === ExportType.TENANT_EXPORT) {
+      requirePermissions(
+        await currentPermissions(this.prisma, context),
+        'operations.data_export.manage',
+        'locations.all',
+      );
+    }
     if (dto.subject.trim().length === 0) {
       throw new BadRequestException('Export subject is required.');
     }
@@ -48,7 +60,7 @@ export class ExportsService {
     const filtersJson = this.sanitizeFilters(dto.filters);
 
     return this.prisma.$transaction(async (tx) => {
-      // The current worker writes a job manifest; tenant-record export is not implemented yet.
+      // Report and record exports remain manifests until their generators are implemented.
       const backgroundJob = await tx.backgroundJob.create({
         data: {
           tenantId: context.tenantId,

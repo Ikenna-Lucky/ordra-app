@@ -1,4 +1,4 @@
-import { BackgroundJobType, MembershipStatus, PartnerType, PrismaClient } from '@prisma/client';
+import { MembershipStatus, PartnerType, PrismaClient } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { readFile } from 'fs/promises';
@@ -161,6 +161,14 @@ run('Tenant business-record export (PostgreSQL)', () => {
       await prisma.rolePermission.create({
         data: { roleId: role.id, permissionId: locationPermission.id },
       });
+      const filePermission = await prisma.permission.upsert({
+        where: { key: 'files.read' },
+        create: { key: 'files.read' },
+        update: {},
+      });
+      await prisma.rolePermission.create({
+        data: { roleId: role.id, permissionId: filePermission.id },
+      });
       await prisma.membershipRole.create({
         data: { membershipId: membership.id, roleId: role.id },
       });
@@ -198,10 +206,17 @@ run('Tenant business-record export (PostgreSQL)', () => {
         new TenantRecordsExportService(prisma as never),
       );
       exportWorker.onModuleInit();
-      const result = await workers.runNextQueuedJob([BackgroundJobType.EXPORT]);
-      expect(result.processed).toBe(true);
-      if (!result.processed) throw new Error('No export job was processed.');
-      expect(result.job.status).toBe('COMPLETED');
+      // Process this fixture's job; other test tenants may have older jobs in the shared queue.
+      const backgroundJob = await prisma.backgroundJob.update({
+        where: { id: queued.jobId },
+        data: { status: 'RUNNING' },
+      });
+      const result = await exportWorker.processExportJob(backgroundJob);
+      expect(result.exportJobId).toBe(queued.id);
+      await prisma.backgroundJob.update({
+        where: { id: queued.jobId },
+        data: { status: 'COMPLETED', resultJson: result },
+      });
 
       const exportsService = new ExportsService(prisma as never);
       const completed = await exportsService.getExportJob(context, queued.id);

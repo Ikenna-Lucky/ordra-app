@@ -370,6 +370,7 @@ function exportActor() {
           permissions: [
             { permission: { key: 'locations.all' } },
             { permission: { key: 'exports.manage' } },
+            { permission: { key: 'operations.data_export.manage' } },
           ],
         },
       },

@@ -43,6 +43,22 @@ describe('DocumentRendersService', () => {
       .fn<Promise<{ id: string }>, [AuditEventCreateInput]>()
       .mockResolvedValue({ id: 'audit_1' });
     const tx = {
+      membership: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({
+            roles: [
+              {
+                role: {
+                  tenantId: 'tenant_1',
+                  permissions: ['documents.manage', 'locations.all', 'sales.orders.read'].map(
+                    (key) => ({ permission: { key } }),
+                  ),
+                },
+              },
+            ],
+          }),
+      },
       invoice: {
         findFirst: jest.fn().mockResolvedValue({ id: 'invoice_1' }),
       },
@@ -84,7 +100,7 @@ describe('DocumentRendersService', () => {
 
     await expect(
       service.requestDocumentRender(
-        { tenantId: 'tenant_1', userId: 'user_1' },
+        { tenantId: 'tenant_1', userId: 'user_1', membershipId: 'member_1' },
         { entityType: DocumentRenderEntityType.INVOICE, entityId: 'invoice_1' },
       ),
     ).resolves.toMatchObject({

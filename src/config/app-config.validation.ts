@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIP } from 'node:net';
 
 const appConfigSchema = z
   .object({
@@ -7,6 +8,13 @@ const appConfigSchema = z
     DATABASE_URL: z.string().url(),
     REDIS_URL: z.string().url().optional(),
     CORS_ALLOWED_ORIGINS: z.string().optional(),
+    TRUSTED_PROXY_IPS: z
+      .string()
+      .optional()
+      .refine(
+        (value) => !value || value.split(',').every((address) => isIP(address.trim()) !== 0),
+        'TRUSTED_PROXY_IPS must contain exact proxy IP addresses separated by commas.',
+      ),
     TENANT_PROVISIONING_TOKEN: z.string().min(32).optional(),
     STORAGE_PROVIDER: z.enum(['placeholder', 's3_compatible']).default('placeholder'),
     STORAGE_S3_ENDPOINT: z.string().url().optional(),
@@ -15,7 +23,9 @@ const appConfigSchema = z
     STORAGE_ACCESS_KEY_ID: z.string().min(1).optional(),
     STORAGE_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     STORAGE_PUBLIC_BASE_URL: z.string().url().optional(),
-    PAYMENT_GATEWAY_PROVIDER: z.enum(['disabled', 'auto', 'paystack', 'stripe']).default('disabled'),
+    PAYMENT_GATEWAY_PROVIDER: z
+      .enum(['disabled', 'auto', 'paystack', 'stripe'])
+      .default('disabled'),
     PAYSTACK_SECRET_KEY: z.string().min(1).optional(),
     PAYSTACK_CALLBACK_URL: z.string().url().optional(),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
@@ -42,7 +52,10 @@ const appConfigSchema = z
           message: 'TENANT_PROVISIONING_TOKEN is required in production.',
         });
       }
-      for (const origin of (config.CORS_ALLOWED_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean)) {
+      for (const origin of (config.CORS_ALLOWED_ORIGINS ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)) {
         try {
           const parsed = new URL(origin);
           if (parsed.protocol !== 'https:' || parsed.origin !== origin) {
@@ -52,7 +65,8 @@ const appConfigSchema = z
           context.addIssue({
             code: 'custom',
             path: ['CORS_ALLOWED_ORIGINS'],
-            message: 'Production browser origins must be exact HTTPS origins, without paths or trailing slashes.',
+            message:
+              'Production browser origins must be exact HTTPS origins, without paths or trailing slashes.',
           });
         }
       }

@@ -6,11 +6,13 @@ import { AuthService } from './auth.service';
 import { PasswordService } from './password.service';
 import { SessionTokenService } from './session-token.service';
 import { SubscriptionAccessService } from './subscription-access.service';
+import { LoginThrottleGuard } from './login-throttle.guard';
 
 @Module({
   imports: [AuditModule],
   controllers: [AuthController],
   providers: [
+    LoginThrottleGuard,
     AuthService,
     AuthGuard,
     PasswordService,
@@ -18,6 +20,7 @@ import { SubscriptionAccessService } from './subscription-access.service';
     SubscriptionAccessService,
   ],
   exports: [
+    LoginThrottleGuard,
     AuthService,
     AuthGuard,
     PasswordService,

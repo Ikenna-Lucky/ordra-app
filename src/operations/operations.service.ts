@@ -3,6 +3,8 @@ import {
   AccountingPeriodStatus,
   BackgroundJobStatus,
   BackgroundJobType,
+  DocumentRenderEntityType,
+  SavedReportKey,
   ExportJobStatus,
   ExportType,
   InvoiceStatus,
@@ -29,6 +31,10 @@ import { CreateSupportAccessGrantDto } from './dto/create-support-access-grant.d
 import { RequestTenantExportDto } from './dto/request-tenant-export.dto';
 import { RevokeSupportAccessGrantDto } from './dto/revoke-support-access-grant.dto';
 import { UpsertRetentionPolicyDto } from './dto/upsert-retention-policy.dto';
+import { visibleReportWhere } from '../reports/report-access';
+import { currentPermissions } from '../access/current-permissions';
+import { documentPermission } from '../document-renders/document-access';
+import { reportPermissions } from '../reports/report-permissions';
 
 @Injectable()
 export class OperationsService {
@@ -214,6 +220,7 @@ export class OperationsService {
   async listBackgroundJobs(context: TenantContext, query: BackgroundJobQueryDto) {
     const where = {
       tenantId: context.tenantId,
+      ...(await this.jobSourceWhere(context)),
       ...(query.status ? { status: query.status } : {}),
       ...(query.jobType ? { jobType: query.jobType } : {}),
     };
@@ -237,6 +244,7 @@ export class OperationsService {
       where: {
         id: jobId,
         tenantId: context.tenantId,
+        ...(await this.jobSourceWhere(context)),
       },
       include: this.backgroundJobInclude(),
     });
@@ -559,10 +567,14 @@ export class OperationsService {
 
   requestTenantExport(context: TenantContext, dto: RequestTenantExportDto) {
     if (dto.includeFiles === true) {
-      throw new BadRequestException('Stored file contents are not supported by tenant business-record exports.');
+      throw new BadRequestException(
+        'Stored file contents are not supported by tenant business-record exports.',
+      );
     }
     if (dto.scope && Object.keys(dto.scope).length > 0) {
-      throw new BadRequestException('Custom export scopes are not supported. Request all business records.');
+      throw new BadRequestException(
+        'Custom export scopes are not supported. Request all business records.',
+      );
     }
     const reason = dto.reason?.trim() || undefined;
     const scopeJson = this.sanitizeJson({});
@@ -784,6 +796,38 @@ export class OperationsService {
 
       return policy;
     });
+  }
+
+  private async jobSourceWhere(context: TenantContext): Promise<Prisma.BackgroundJobWhereInput> {
+    const keys = context.membershipId
+      ? await currentPermissions(this.prisma, context)
+      : new Set<string>();
+    return {
+      reportSnapshots: {
+        every: {
+          savedReport: visibleReportWhere(context),
+          reportKey: {
+            in: keys.has('reports.read')
+              ? Object.values(SavedReportKey).filter((key) =>
+                  reportPermissions(key).every((permission) => keys.has(permission)),
+                )
+              : [],
+          },
+        },
+      },
+      documentRenders: {
+        every: {
+          tenantId: context.tenantId,
+          entityType: {
+            in: keys.has('documents.manage')
+              ? Object.values(DocumentRenderEntityType).filter((type) =>
+                  keys.has(documentPermission(type)),
+                )
+              : [],
+          },
+        },
+      },
+    };
   }
 
   private backgroundJobInclude() {

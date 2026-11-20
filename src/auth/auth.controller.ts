@@ -3,12 +3,14 @@ import { AuthenticatedRequest } from './auth.types';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { LoginThrottleGuard } from './login-throttle.guard';
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Post('login')
+  @UseGuards(LoginThrottleGuard)
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto);
   }

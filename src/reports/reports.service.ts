@@ -1,10 +1,24 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { BackgroundJobType, Prisma, ReportSnapshotStatus, SavedReportStatus } from '@prisma/client';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  BackgroundJobType,
+  Prisma,
+  ReportSnapshotStatus,
+  SavedReportStatus,
+  SavedReportKey,
+} from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateSavedReportDto } from './dto/create-saved-report.dto';
 import { RequestReportSnapshotDto } from './dto/request-report-snapshot.dto';
 import { UpdateSavedReportDto } from './dto/update-saved-report.dto';
+import { visibleReportWhere } from './report-access';
+import { currentPermissions, requirePermissions } from '../access/current-permissions';
+import { reportPermissions } from './report-permissions';
 
 @Injectable()
 export class ReportsService {
@@ -13,6 +27,7 @@ export class ReportsService {
   listSavedReports(context: TenantContext) {
     return this.prisma.savedReport.findMany({
       where: {
+        AND: visibleReportWhere(context),
         tenantId: context.tenantId,
         status: SavedReportStatus.ACTIVE,
       },
@@ -24,6 +39,7 @@ export class ReportsService {
   async getSavedReport(context: TenantContext, savedReportId: string) {
     const savedReport = await this.prisma.savedReport.findFirst({
       where: {
+        AND: visibleReportWhere(context),
         id: savedReportId,
         tenantId: context.tenantId,
       },
@@ -38,6 +54,7 @@ export class ReportsService {
   }
 
   async createSavedReport(context: TenantContext, dto: CreateSavedReportDto) {
+    if (!context.userId) throw new ForbiddenException('A report owner is required.');
     const name = this.cleanName(dto.name);
     const filtersJson = this.sanitizeFilters(dto.filters);
 
@@ -82,19 +99,22 @@ export class ReportsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findActiveSavedReport(context, savedReportId, tx);
+      const existing = await this.findActiveSavedReport(context, savedReportId, tx, true);
       const nextName = dto.name === undefined ? existing.name : this.cleanName(dto.name);
 
       await this.assertUniqueActiveName(context, nextName, existing.id, tx);
 
       const savedReport = await tx.savedReport.update({
-        where: { id: existing.id },
+        where: {
+          id: existing.id,
+          tenantId: context.tenantId,
+          createdByUserId: context.userId,
+          status: 'ACTIVE',
+        },
         data: {
           name: nextName,
           reportKey: dto.reportKey ?? existing.reportKey,
-          ...(dto.filters === undefined
-            ? {}
-            : { filtersJson: this.sanitizeFilters(dto.filters) }),
+          ...(dto.filters === undefined ? {} : { filtersJson: this.sanitizeFilters(dto.filters) }),
           ...(dto.isShared === undefined ? {} : { isShared: dto.isShared }),
         },
         include: this.savedReportInclude(),
@@ -112,9 +132,14 @@ export class ReportsService {
 
   async archiveSavedReport(context: TenantContext, savedReportId: string) {
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.findActiveSavedReport(context, savedReportId, tx);
+      const existing = await this.findActiveSavedReport(context, savedReportId, tx, true);
       const savedReport = await tx.savedReport.update({
-        where: { id: existing.id },
+        where: {
+          id: existing.id,
+          tenantId: context.tenantId,
+          createdByUserId: context.userId,
+          status: 'ACTIVE',
+        },
         data: {
           status: SavedReportStatus.ARCHIVED,
           archivedAt: new Date(),
@@ -131,13 +156,21 @@ export class ReportsService {
     });
   }
 
-  listReportSnapshots(context: TenantContext, savedReportId: string) {
+  async listReportSnapshots(context: TenantContext, savedReportId: string) {
+    await this.getSavedReport(context, savedReportId);
+    const permissions = await currentPermissions(this.prisma, context);
+    requirePermissions(permissions, 'reports.read', 'locations.all');
     return this.prisma.reportSnapshot.findMany({
       where: {
         tenantId: context.tenantId,
         savedReportId,
+        reportKey: {
+          in: Object.values(SavedReportKey).filter((key) =>
+            reportPermissions(key).every((permission) => permissions.has(permission)),
+          ),
+        },
         savedReport: {
-          tenantId: context.tenantId,
+          ...visibleReportWhere(context),
         },
       },
       include: this.reportSnapshotInclude(),
@@ -150,6 +183,7 @@ export class ReportsService {
       where: {
         id: snapshotId,
         tenantId: context.tenantId,
+        savedReport: visibleReportWhere(context),
       },
       include: this.reportSnapshotInclude(),
     });
@@ -157,6 +191,12 @@ export class ReportsService {
     if (!snapshot) {
       throw new NotFoundException('Report snapshot not found for this tenant.');
     }
+    requirePermissions(
+      await currentPermissions(this.prisma, context),
+      'reports.read',
+      'locations.all',
+      ...reportPermissions(snapshot.reportKey),
+    );
 
     return snapshot;
   }
@@ -168,6 +208,12 @@ export class ReportsService {
   ) {
     return this.prisma.$transaction(async (tx) => {
       const savedReport = await this.findActiveSavedReport(context, savedReportId, tx);
+      requirePermissions(
+        await currentPermissions(tx, context),
+        'reports.manage',
+        'locations.all',
+        ...reportPermissions(savedReport.reportKey),
+      );
       const filtersJson =
         dto.filters === undefined
           ? (savedReport.filtersJson as Prisma.InputJsonValue)
@@ -214,12 +260,15 @@ export class ReportsService {
     context: TenantContext,
     savedReportId: string,
     tx: Prisma.TransactionClient,
+    ownerOnly = false,
   ) {
     const savedReport = await tx.savedReport.findFirst({
       where: {
         id: savedReportId,
         tenantId: context.tenantId,
         status: SavedReportStatus.ACTIVE,
+        AND: visibleReportWhere(context),
+        ...(ownerOnly ? { createdByUserId: context.userId ?? '' } : {}),
       },
     });
 
@@ -241,6 +290,7 @@ export class ReportsService {
         tenantId: context.tenantId,
         name,
         status: SavedReportStatus.ACTIVE,
+        createdByUserId: context.userId ?? '',
         ...(excludingSavedReportId ? { id: { not: excludingSavedReportId } } : {}),
       },
     });

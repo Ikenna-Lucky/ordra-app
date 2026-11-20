@@ -8,6 +8,10 @@ import { Prisma, StoredFileVisibility } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { TenantContext } from '../tenancy/tenancy.service';
+import { currentPermissions, requirePermissions } from '../access/current-permissions';
+import { visibleReportWhere } from '../reports/report-access';
+import { documentPermission } from '../document-renders/document-access';
+import { reportPermissions } from '../reports/report-permissions';
 
 @Injectable()
 export class FilesService {
@@ -31,9 +35,12 @@ export class FilesService {
             tenantId: true,
             status: true,
             expiresAt: true,
+            exportType: true,
             job: { select: { resultJson: true } },
           },
         },
+        documentRenders: true,
+        reportSnapshots: { include: { savedReport: true } },
       },
     });
 
@@ -43,11 +50,69 @@ export class FilesService {
 
     this.assertFileIsDownloadable(file);
 
-    if (file.visibility === StoredFileVisibility.EXPORT) {
-      await this.assertExportPermission(context);
+    const permissions = await currentPermissions(this.prisma, context);
+    requirePermissions(permissions, 'files.read', 'locations.all');
+    if (
+      file.visibility === StoredFileVisibility.PRIVATE &&
+      file.createdByUserId !== context.userId
+    ) {
+      throw new NotFoundException('Stored file not found for this tenant.');
+    }
+    for (const exported of file.exportJobs) {
+      if (exported.tenantId !== context.tenantId) throw new NotFoundException('Export not found.');
+      if (
+        exported.status !== 'COMPLETED' ||
+        !this.persistedExportArtifact(exported.job.resultJson) ||
+        (exported.expiresAt && exported.expiresAt <= new Date())
+      ) {
+        throw new BadRequestException('Export file is unavailable or has expired.');
+      }
+      requirePermissions(
+        permissions,
+        exported.exportType === 'TENANT_EXPORT'
+          ? 'operations.data_export.manage'
+          : 'exports.manage',
+      );
+    }
+    if (file.visibility === StoredFileVisibility.EXPORT && !file.exportJobs.length) {
+      throw new ForbiddenException('An authorized export source is required.');
+    }
+    for (const render of file.documentRenders) {
+      if (render.tenantId !== context.tenantId || render.status !== 'RENDERED') {
+        throw new NotFoundException('Document file not found.');
+      }
+      requirePermissions(permissions, 'documents.manage', documentPermission(render.entityType));
+    }
+    if (file.visibility === StoredFileVisibility.DOCUMENT && !file.documentRenders.length) {
+      throw new ForbiddenException('An authorized document source is required.');
+    }
+    for (const snapshot of file.reportSnapshots) {
+      requirePermissions(permissions, 'reports.read', ...reportPermissions(snapshot.reportKey));
+      const report = await this.prisma.savedReport.findFirst({
+        where: {
+          id: snapshot.savedReportId,
+          ...visibleReportWhere(context),
+        },
+      });
+      if (
+        !report ||
+        snapshot.tenantId !== context.tenantId ||
+        snapshot.status !== 'COMPLETED' ||
+        (snapshot.expiresAt && snapshot.expiresAt <= new Date())
+      ) {
+        throw new NotFoundException('Report file not found.');
+      }
     }
 
-    const expiresAt = this.addMinutes(new Date(), this.downloadUrlTtlMinutes);
+    const expiresAt = new Date(
+      Math.min(
+        this.addMinutes(new Date(), this.downloadUrlTtlMinutes).getTime(),
+        ...file.exportJobs.flatMap((item) => (item.expiresAt ? [item.expiresAt.getTime()] : [])),
+        ...file.reportSnapshots.flatMap((item) =>
+          item.expiresAt ? [item.expiresAt.getTime()] : [],
+        ),
+      ),
+    );
     const download = await this.storage.createDownloadUrl({
       storageKey: file.storageKey,
       fileName: file.fileName,
@@ -92,9 +157,12 @@ export class FilesService {
             tenantId: true;
             status: true;
             expiresAt: true;
+            exportType: true;
             job: { select: { resultJson: true } };
           };
         };
+        documentRenders: true;
+        reportSnapshots: { include: { savedReport: true } };
       };
     }>,
   ) {
@@ -119,38 +187,6 @@ export class FilesService {
     return (
       !!result && typeof result === 'object' && !Array.isArray(result) && result.persisted === true
     );
-  }
-
-  private async assertExportPermission(context: TenantContext) {
-    const membership = context.membershipId
-      ? await this.prisma.membership.findFirst({
-          where: { id: context.membershipId, tenantId: context.tenantId, status: 'ACTIVE' },
-          select: {
-            roles: {
-              select: {
-                role: {
-                  select: {
-                    tenantId: true,
-                    permissions: { select: { permission: { select: { key: true } } } },
-                  },
-                },
-              },
-            },
-          },
-        })
-      : null;
-    const allowed = membership?.roles.some(
-      ({ role }) =>
-        role.tenantId === context.tenantId &&
-        role.permissions.some(
-          ({ permission }) =>
-            permission.key === 'exports.manage' ||
-            permission.key === 'operations.data_export.manage',
-        ),
-    );
-    if (!allowed) {
-      throw new ForbiddenException('Export permission is required to download this file.');
-    }
   }
 
   private addMinutes(date: Date, minutes: number) {
