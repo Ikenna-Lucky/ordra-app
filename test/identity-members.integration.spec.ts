@@ -1,8 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { AuditService } from '../src/audit/audit.service';
 import { PrismaService } from '../src/database/prisma.service';
 import { IdentityService } from '../src/identity/identity.service';
+import { administrationFixture } from './administration-fixture';
 
 const databaseUrl = process.env.ORDRA_TEST_DATABASE_URL;
 const run = databaseUrl ? describe : describe.skip;
@@ -46,8 +46,8 @@ run('Member response privacy (PostgreSQL)', () => {
       },
     });
     const database = prisma as PrismaService;
-    const service = new IdentityService(database, new AuditService(database));
-    const context = { tenantId: tenant.id };
+    const service = new IdentityService(database);
+    const { context } = await administrationFixture(prisma, tenant.id);
     const invited = await service.inviteMember(context, {
       email: user.email,
       displayName: user.displayName,
@@ -56,7 +56,12 @@ run('Member response privacy (PostgreSQL)', () => {
     const disabled = await service.disableMember(context, invited.id);
     const members = await service.listMembers(context);
 
-    for (const member of [invited, activated, disabled, ...members]) {
+    for (const member of [
+      invited,
+      activated,
+      disabled,
+      ...members.filter((member) => member.id === invited.id),
+    ]) {
       expect(member.user).toEqual({
         id: user.id,
         email: user.email,
@@ -67,7 +72,8 @@ run('Member response privacy (PostgreSQL)', () => {
       expect(JSON.stringify(member)).not.toContain(passwordHash);
       expect(member.user).not.toHaveProperty('passwordHash');
     }
-    expect(members.map((member) => member.id)).toEqual([invited.id]);
+    expect(members.map((member) => member.id)).toContain(invited.id);
+    expect(members.map((member) => member.id)).not.toContain(foreignMember.id);
     await expect(service.activateMember(context, foreignMember.id)).rejects.toThrow();
     expect(
       await prisma.membership.findUniqueOrThrow({ where: { id: foreignMember.id } }),

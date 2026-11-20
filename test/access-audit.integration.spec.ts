@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { AccessService } from '../src/access/access.service';
+import { administrationFixture } from './administration-fixture';
 
 const testDatabaseUrl = process.env.ORDRA_TEST_DATABASE_URL;
 const run = testDatabaseUrl ? describe : describe.skip;
@@ -27,16 +28,22 @@ run('Role changes and audit history (PostgreSQL)', () => {
       data: { name: 'Other role QA', slug: `other-role-qa-${Date.now()}` },
     });
     const service = new AccessService(prisma as never);
-    const context = { tenantId: tenant.id };
+    const { context } = await administrationFixture(prisma, tenant.id);
     const role = await service.createRole(context, {
-      name: 'Audited role', permissionKeys: ['audit.events.read'],
+      name: 'Audited role',
+      permissionKeys: ['audit.events.read'],
     });
-    const otherRole = await service.createRole({ tenantId: other.id }, { name: 'Other role' });
-    await expect(service.grantPermission(context, otherRole.id, 'exports.manage'))
-      .rejects.toThrow('Role not found for this tenant.');
-    expect(await prisma.auditEvent.count({
-      where: { tenantId: tenant.id, action: 'ROLE_CREATED', entityId: role.id },
-    })).toBe(1);
+    const otherRole = await prisma.role.create({
+      data: { tenantId: other.id, name: 'Other role' },
+    });
+    await expect(service.grantPermission(context, otherRole.id, 'exports.manage')).rejects.toThrow(
+      'Role not found for this tenant.',
+    );
+    expect(
+      await prisma.auditEvent.count({
+        where: { tenantId: tenant.id, action: 'ROLE_CREATED', entityId: role.id },
+      }),
+    ).toBe(1);
 
     await prisma.$executeRawUnsafe(`
       CREATE FUNCTION qa_reject_role_audit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -53,25 +60,36 @@ run('Role changes and audit history (PostgreSQL)', () => {
       BEFORE INSERT ON "AuditEvent" FOR EACH ROW EXECUTE FUNCTION qa_reject_role_audit();
     `);
     try {
-      await expect(service.createRole(context, { name: 'Should roll back' }))
-        .rejects.toThrow('qa forced audit failure');
-      expect(await prisma.role.count({
-        where: { tenantId: tenant.id, name: 'Should roll back' },
-      })).toBe(0);
+      await expect(service.createRole(context, { name: 'Should roll back' })).rejects.toThrow(
+        'qa forced audit failure',
+      );
+      expect(
+        await prisma.role.count({
+          where: { tenantId: tenant.id, name: 'Should roll back' },
+        }),
+      ).toBe(0);
 
-      await expect(service.grantPermission(context, role.id, 'exports.manage'))
-        .rejects.toThrow('qa forced audit failure');
-      expect(await prisma.rolePermission.count({
-        where: { roleId: role.id, permission: { key: 'exports.manage' } },
-      })).toBe(0);
+      await expect(service.grantPermission(context, role.id, 'exports.manage')).rejects.toThrow(
+        'qa forced audit failure',
+      );
+      expect(
+        await prisma.rolePermission.count({
+          where: { roleId: role.id, permission: { key: 'exports.manage' } },
+        }),
+      ).toBe(0);
 
-      await expect(service.revokePermission(context, role.id, 'audit.events.read'))
-        .rejects.toThrow('qa forced audit failure');
-      expect(await prisma.rolePermission.count({
-        where: { roleId: role.id, permission: { key: 'audit.events.read' } },
-      })).toBe(1);
+      await expect(service.revokePermission(context, role.id, 'audit.events.read')).rejects.toThrow(
+        'qa forced audit failure',
+      );
+      expect(
+        await prisma.rolePermission.count({
+          where: { roleId: role.id, permission: { key: 'audit.events.read' } },
+        }),
+      ).toBe(1);
     } finally {
-      await prisma.$executeRawUnsafe('DROP TRIGGER qa_reject_role_audit_before_insert ON "AuditEvent"');
+      await prisma.$executeRawUnsafe(
+        'DROP TRIGGER qa_reject_role_audit_before_insert ON "AuditEvent"',
+      );
       await prisma.$executeRawUnsafe('DROP FUNCTION qa_reject_role_audit()');
     }
   });

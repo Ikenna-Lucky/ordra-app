@@ -22,7 +22,7 @@ consolidation need separate scope decisions.
 | BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                         | In progress                       |
 | SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                             | Verified against local PostgreSQL |
 | SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                   | Verified locally; limits below    |
-| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together | Open                              |
+| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together | Verified locally                  |
 | SEC-04   | Account lifecycle          | Invitation acceptance, verification, password recovery, session revocation, privileged MFA and login throttling verified                                         | Open                              |
 | DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                     | Open                              |
 | DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                           | Open                              |
@@ -108,5 +108,43 @@ across 42 suites. The normal unit command skipped the database suites; the
 separate integration command above ran all of them. Coverage includes sibling warehouses, other tenants,
 out-of-scope reads and commands, empty/revoked assignments, warehouse reassignment,
 tenant-wide route denial, export authorization and an allowed sales workflow.
-Identity administration rules remain tracked separately under SEC-03. Hosted CI,
+Identity administration verification is recorded below under SEC-03. Hosted CI,
 production rollout and representative load testing remain unverified.
+
+## Identity administration
+
+Member and role mutations now load the acting user's current membership and
+permissions inside their database transaction. They require the matching manage
+permission and `locations.all`. Role creation, permission grants, invitations and
+role assignments cannot delegate permissions the actor does not hold. Editing a
+role requires authority over all its current permissions; activating or disabling
+a member requires authority over that member's effective permissions.
+
+An active administrator must hold `identity.members.manage`, `access.roles.manage`
+and `locations.all`, potentially across several roles. Role names do not determine
+administrator status. Disabling a member, removing a role or revoking a permission
+cannot leave the tenant without one. Administration changes lock the tenant row
+before reading authority, so simultaneous demotions cannot both remove the last
+administrators. Future member/role mutation paths must use the same lock and checks.
+
+Inviting an existing user leaves their shared name and credentials unchanged.
+Duplicate memberships return a conflict. Invitation scopes must reference active
+branches and active warehouses within those branches. Disabling a membership
+revokes its sessions in the same transaction, without affecting other tenants;
+reactivation does not revive those sessions. Sensitive mutations and audit events
+commit together, including the invitation's roles/scopes and status-change history.
+
+Verification on 20 November 2026: all five PostgreSQL integration suites passed
+(24 tests, no skips) against `ordra_test` in the existing PostgreSQL container.
+Tests cover permitted and forbidden delegation, shared identities, cross-tenant
+IDs, last-administrator protection, concurrent demotions, stale authority,
+authenticated HTTP behavior and forced audit-write failures. Lint, typecheck and
+build passed, along with 144 unit tests across 42 suites. The unit command skipped
+the database suites; the separate integration command ran all 24 database tests.
+No schema migration is needed for this work.
+
+This completes SEC-03's API safeguards. Invitation acceptance/expiry, verification,
+password recovery, MFA and login throttling remain under SEC-04. Hosted CI and
+production rollout remain unverified. Existing tenants must have an active
+administrator with the three management permissions before restrictive changes
+can be made; this work does not automatically elevate custom roles.

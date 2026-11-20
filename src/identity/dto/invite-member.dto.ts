@@ -1,4 +1,4 @@
-import { IsArray, IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayUnique, IsArray, IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class InviteMemberDto {
   @IsEmail()
@@ -10,13 +10,19 @@ export class InviteMemberDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
   roleIds?: string[];
 
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
   branchIds?: string[];
 
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
   warehouseIds?: string[];
 }

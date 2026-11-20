@@ -1,5 +1,15 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { AuditService } from '../audit/audit.service';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import {
+  administrationPermissions,
+  assertAdministratorRemains,
+  assertDelegable,
+} from '../access/administration-policy';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { AssignRoleDto } from './dto/assign-role.dto';
@@ -7,10 +17,7 @@ import { InviteMemberDto } from './dto/invite-member.dto';
 
 @Injectable()
 export class IdentityService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly audit: AuditService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async listMembers(context: TenantContext) {
     return this.prisma.membership.findMany({
@@ -21,19 +28,32 @@ export class IdentityService {
   }
 
   async inviteMember(context: TenantContext, dto: InviteMemberDto) {
-    await this.validateTenantScopes(context, dto.branchIds ?? [], dto.warehouseIds ?? []);
-    await this.validateTenantRoles(context, dto.roleIds ?? []);
-
     const result = await this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      await this.validateTenantScopes(context, dto.branchIds ?? [], dto.warehouseIds ?? [], tx);
+      for (const roleId of new Set(dto.roleIds ?? [])) {
+        const role = await this.assertRole(context, roleId, tx);
+        assertDelegable(
+          permissions,
+          role.permissions.map(({ permission }) => permission.key),
+        );
+      }
       const user = await tx.user.upsert({
         where: { email: dto.email.toLowerCase() },
-        update: { displayName: dto.displayName },
+        // The user profile is shared across tenants; an invitation only creates membership.
+        update: {},
         create: {
           email: dto.email.toLowerCase(),
           displayName: dto.displayName,
         },
       });
 
+      const existingMembership = await tx.membership.findUnique({
+        where: { tenantId_userId: { tenantId: context.tenantId, userId: user.id } },
+      });
+      if (existingMembership) {
+        throw new ConflictException('This user already has a membership in this tenant.');
+      }
       const membership = await tx.membership.create({
         data: {
           tenantId: context.tenantId,
@@ -59,7 +79,12 @@ export class IdentityService {
           action: 'MEMBER_INVITED',
           entityType: 'Membership',
           entityId: membership.id,
-          metadata: { email: membership.user.email },
+          metadata: {
+            email: membership.user.email,
+            roleIds: dto.roleIds ?? [],
+            branchIds: dto.branchIds ?? [],
+            warehouseIds: dto.warehouseIds ?? [],
+          },
         },
       });
 
@@ -70,23 +95,32 @@ export class IdentityService {
   }
 
   async activateMember(context: TenantContext, membershipId: string) {
-    const membership = await this.prisma.membership.update({
-      where: {
-        id: membershipId,
-        tenantId: context.tenantId,
-      },
-      data: { status: 'ACTIVE' },
-      include: memberInclude,
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      const target = await this.assertMembership(context, membershipId, tx);
+      assertDelegable(permissions, this.memberPermissions(context, target));
+      const membership = await tx.membership.update({
+        where: {
+          id: membershipId,
+          tenantId: context.tenantId,
+        },
+        data: { status: 'ACTIVE' },
+        include: memberInclude,
+      });
 
-    await this.audit.record(context, {
-      action: 'MEMBER_ACTIVATED',
-      entityType: 'Membership',
-      entityId: membership.id,
-      metadata: { email: membership.user.email },
-    });
+      await this.recordAudit(tx, context, {
+        action: 'MEMBER_ACTIVATED',
+        entityType: 'Membership',
+        entityId: membership.id,
+        metadata: {
+          email: membership.user.email,
+          previousStatus: target.status,
+          status: membership.status,
+        },
+      });
 
-    return membership;
+      return membership;
+    });
   }
 
   async disableMember(context: TenantContext, membershipId: string) {
@@ -94,81 +128,120 @@ export class IdentityService {
       throw new BadRequestException('You cannot disable your own membership.');
     }
 
-    await this.assertMembership(context, membershipId);
+    return this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      const target = await this.assertMembership(context, membershipId, tx);
+      assertDelegable(permissions, this.memberPermissions(context, target));
+      const membership = await tx.membership.update({
+        where: {
+          id: membershipId,
+          tenantId: context.tenantId,
+        },
+        data: { status: 'DISABLED' },
+        include: memberInclude,
+      });
 
-    const membership = await this.prisma.membership.update({
-      where: {
-        id: membershipId,
-        tenantId: context.tenantId,
-      },
-      data: { status: 'DISABLED' },
-      include: memberInclude,
+      await assertAdministratorRemains(tx, context.tenantId);
+      await tx.session.updateMany({
+        where: { tenantId: context.tenantId, membershipId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await this.recordAudit(tx, context, {
+        action: 'MEMBER_DISABLED',
+        entityType: 'Membership',
+        entityId: membership.id,
+        metadata: {
+          email: membership.user.email,
+          previousStatus: target.status,
+          status: membership.status,
+        },
+      });
+
+      return membership;
     });
-
-    await this.audit.record(context, {
-      action: 'MEMBER_DISABLED',
-      entityType: 'Membership',
-      entityId: membership.id,
-      metadata: { email: membership.user.email },
-    });
-
-    return membership;
   }
 
   async assignRole(context: TenantContext, membershipId: string, dto: AssignRoleDto) {
-    await this.assertMembership(context, membershipId);
-    await this.assertRole(context, dto.roleId);
-
-    const assignment = await this.prisma.membershipRole.upsert({
-      where: {
-        membershipId_roleId: {
+    return this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      await this.assertMembership(context, membershipId, tx);
+      const role = await this.assertRole(context, dto.roleId, tx);
+      assertDelegable(
+        permissions,
+        role.permissions.map(({ permission }) => permission.key),
+      );
+      const assignment = await tx.membershipRole.upsert({
+        where: {
+          membershipId_roleId: {
+            membershipId,
+            roleId: dto.roleId,
+          },
+        },
+        update: {},
+        create: {
           membershipId,
           roleId: dto.roleId,
         },
-      },
-      update: {},
-      create: {
-        membershipId,
-        roleId: dto.roleId,
-      },
-    });
+      });
 
-    await this.audit.record(context, {
-      action: 'MEMBER_ROLE_ASSIGNED',
-      entityType: 'Membership',
-      entityId: membershipId,
-      metadata: { roleId: dto.roleId },
-    });
+      await this.recordAudit(tx, context, {
+        action: 'MEMBER_ROLE_ASSIGNED',
+        entityType: 'Membership',
+        entityId: membershipId,
+        metadata: { roleId: dto.roleId },
+      });
 
-    return assignment;
+      return assignment;
+    });
   }
 
   async removeRole(context: TenantContext, membershipId: string, roleId: string) {
-    await this.assertMembership(context, membershipId);
-    await this.assertRole(context, roleId);
-
-    await this.prisma.membershipRole.delete({
-      where: {
-        membershipId_roleId: {
-          membershipId,
-          roleId,
+    return this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      await this.assertMembership(context, membershipId, tx);
+      const role = await this.assertRole(context, roleId, tx);
+      assertDelegable(
+        permissions,
+        role.permissions.map(({ permission }) => permission.key),
+      );
+      const assignment = await tx.membershipRole.findUnique({
+        where: { membershipId_roleId: { membershipId, roleId } },
+      });
+      if (!assignment)
+        throw new NotFoundException('Role assignment not found for this membership.');
+      await tx.membershipRole.delete({
+        where: {
+          membershipId_roleId: {
+            membershipId,
+            roleId,
+          },
         },
-      },
-    });
+      });
 
-    await this.audit.record(context, {
-      action: 'MEMBER_ROLE_REMOVED',
-      entityType: 'Membership',
-      entityId: membershipId,
-      metadata: { roleId },
-    });
+      await assertAdministratorRemains(tx, context.tenantId);
+      await this.recordAudit(tx, context, {
+        action: 'MEMBER_ROLE_REMOVED',
+        entityType: 'Membership',
+        entityId: membershipId,
+        metadata: { roleId },
+      });
 
-    return { membershipId, roleId };
+      return { membershipId, roleId };
+    });
   }
 
-  private async assertMembership(context: TenantContext, membershipId: string) {
-    const membership = await this.prisma.membership.findFirst({
+  private async assertMembership(
+    context: TenantContext,
+    membershipId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const membership = await tx.membership.findFirst({
       where: { id: membershipId, tenantId: context.tenantId },
+      include: {
+        roles: {
+          include: { role: { include: { permissions: { include: { permission: true } } } } },
+        },
+      },
     });
 
     if (!membership) {
@@ -178,9 +251,10 @@ export class IdentityService {
     return membership;
   }
 
-  private async assertRole(context: TenantContext, roleId: string) {
-    const role = await this.prisma.role.findFirst({
+  private async assertRole(context: TenantContext, roleId: string, tx: Prisma.TransactionClient) {
+    const role = await tx.role.findFirst({
       where: { id: roleId, tenantId: context.tenantId },
+      include: { permissions: { include: { permission: true } } },
     });
 
     if (!role) {
@@ -194,10 +268,11 @@ export class IdentityService {
     context: TenantContext,
     branchIds: string[],
     warehouseIds: string[],
+    tx: Prisma.TransactionClient,
   ) {
     if (branchIds.length > 0) {
-      const branchCount = await this.prisma.branch.count({
-        where: { tenantId: context.tenantId, id: { in: branchIds } },
+      const branchCount = await tx.branch.count({
+        where: { tenantId: context.tenantId, id: { in: branchIds }, isActive: true },
       });
 
       if (branchCount !== new Set(branchIds).size) {
@@ -206,28 +281,51 @@ export class IdentityService {
     }
 
     if (warehouseIds.length > 0) {
-      const warehouseCount = await this.prisma.warehouse.count({
-        where: { tenantId: context.tenantId, id: { in: warehouseIds } },
+      const warehouseCount = await tx.warehouse.count({
+        where: {
+          tenantId: context.tenantId,
+          id: { in: warehouseIds },
+          isActive: true,
+          branch: { tenantId: context.tenantId, id: { in: branchIds }, isActive: true },
+        },
       });
 
       if (warehouseCount !== new Set(warehouseIds).size) {
-        throw new NotFoundException('One or more warehouses were not found for this tenant.');
+        throw new NotFoundException(
+          'One or more warehouses were not found within the selected active branches.',
+        );
       }
     }
   }
 
-  private async validateTenantRoles(context: TenantContext, roleIds: string[]) {
-    if (roleIds.length === 0) {
-      return;
-    }
+  private memberPermissions(
+    context: TenantContext,
+    membership: Prisma.MembershipGetPayload<{
+      include: {
+        roles: {
+          include: { role: { include: { permissions: { include: { permission: true } } } } };
+        };
+      };
+    }>,
+  ) {
+    return membership.roles
+      .filter(({ role }) => role.tenantId === context.tenantId)
+      .flatMap(({ role }) => role.permissions.map(({ permission }) => permission.key));
+  }
 
-    const roleCount = await this.prisma.role.count({
-      where: { tenantId: context.tenantId, id: { in: roleIds } },
+  private recordAudit(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    event: {
+      action: string;
+      entityType: string;
+      entityId: string;
+      metadata: Prisma.InputJsonObject;
+    },
+  ) {
+    return tx.auditEvent.create({
+      data: { ...event, tenantId: context.tenantId, userId: context.userId },
     });
-
-    if (roleCount !== new Set(roleIds).size) {
-      throw new NotFoundException('One or more roles were not found for this tenant.');
-    }
   }
 }
 

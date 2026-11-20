@@ -1,4 +1,4 @@
-import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayUnique, IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 import { OrdraPermissionKey } from '../permissions';
 
 export class CreateRoleDto {
@@ -13,5 +13,7 @@ export class CreateRoleDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
   permissionKeys?: OrdraPermissionKey[];
 }
