@@ -2,8 +2,10 @@
 
 Use this procedure when a stock, payment or ledger action times out or returns
 `OUTCOME_UNCONFIRMED`. A request receipt is not itself a stock movement or journal.
-Its `IN_PROGRESS` status can mean the operation is running, rolled back, or committed
-before the response could be saved. Elapsed time cannot distinguish those cases.
+New protected commands commit their saved response with the business transaction.
+Retrying an unchanged request recovers that response after a lost connection.
+An `IN_PROGRESS` receipt may be running or rolled back; older code could also leave
+a committed operation in that state. Elapsed time cannot distinguish those cases.
 
 ## First response
 
@@ -69,10 +71,18 @@ The lookup is deliberately read-only. There is no HTTP reset, forced replay or
 receipt deletion endpoint. Never change an unresolved receipt to `COMPLETED` with
 a guessed response. Never expire or delete unresolved keys in a cleanup job.
 
-## Current limit
+## Transaction receipts and older requests
 
-Receipt completion is saved after the business transaction, leaving a commit-to-
-response gap. PostgreSQL regression tests force that gap and prove that retries do
-not run the business action again. Recovery from it currently needs the investigation
-above. Automatic reconstruction and audited in-product acknowledgement are not
-implemented; they require a durable link between the receipt and business result.
+All 36 protected posting commands now save the result under their request key in
+one transaction with the stock/document/ledger changes and audit history. If saving
+the receipt fails, that entire transaction rolls back. If commit succeeds but the
+connection fails before its acknowledgement or HTTP response arrives, the receipt
+is already COMPLETED. An unchanged retry retrieves its saved response without
+executing the business operation, even on another API process.
+
+This guarantee applies after every API instance is running the new code. Drain
+older instances during rollout; do not infer the outcome of their receipts from
+creation timestamps alone. Existing unresolved receipts are never adopted or reset.
+Pre-transaction failures, legacy mutations without a transaction and older unresolved
+requests still need the investigation above. There is no automatic retry of their
+business operation and no in-product administrator acknowledgement/reset action.

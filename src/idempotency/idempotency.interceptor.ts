@@ -4,6 +4,7 @@ import {
   ConflictException,
   ExecutionContext,
   Injectable,
+  InternalServerErrorException,
   NestInterceptor,
 } from '@nestjs/common';
 import { APP_INTERCEPTOR, Reflector } from '@nestjs/core';
@@ -44,10 +45,15 @@ export class IdempotencyInterceptor implements NestInterceptor {
     if (typeof key !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(key)) {
       throw new BadRequestException('Invalid idempotency key.');
     }
-    return from(this.execute(request, key, next));
+    return from(this.execute(request, key, next, required === true));
   }
 
-  private async execute(request: AuthenticatedRequest, key: string, next: CallHandler) {
+  private async execute(
+    request: AuthenticatedRequest,
+    key: string,
+    next: CallHandler,
+    required: boolean,
+  ) {
     const tenantId = request.auth!.tenantId;
     const requestHash = createHash('sha256')
       .update(
@@ -96,9 +102,15 @@ export class IdempotencyInterceptor implements NestInterceptor {
         message: `Request ${key} is still processing or its outcome needs verification. Do not submit a replacement. Contact your administrator if this persists.`,
       });
     }
-    // Never expire or re-execute an unresolved key: a business transaction may
-    // have committed before a process failure or response persistence failure.
+    const postingRequest = { key, requestHash, completed: false };
+    request.auth!.postingRequest = postingRequest;
     const result: unknown = await lastValueFrom(next.handle());
+    if (postingRequest.completed) return result;
+    if (required) {
+      throw new InternalServerErrorException('The posting did not complete its request receipt.');
+    }
+    // Optional legacy mutations may not have a business transaction to attach to.
+    // Keep unresolved receipts blocked if saving their response fails.
     const responseBody = JSON.parse(JSON.stringify(result ?? null)) as Prisma.InputJsonValue;
     await this.prisma.idempotencyKey.update({
       where: { tenantId_key: { tenantId, key } },

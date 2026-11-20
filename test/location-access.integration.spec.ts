@@ -855,7 +855,11 @@ run('Location access through the API (PostgreSQL)', () => {
     ).toMatchObject({ status: 404 });
   });
 
-  it('never re-executes a posting after its business commit succeeds but receipt storage fails', async () => {
+  it('rolls stock and audit back when saving a posting receipt fails', async () => {
+    const originalBalance = await prisma.stockBalance.findUniqueOrThrow({
+      where: { tenantId_productId_warehouseId: { tenantId, productId, warehouseId: warehouseA } },
+    });
+    const originalAudits = await prisma.auditEvent.count({ where: { tenantId } });
     const key = randomUUID();
     const body = {
       warehouseId: warehouseA,
@@ -876,10 +880,14 @@ run('Location access through the API (PostgreSQL)', () => {
       expect(
         await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
       ).toMatchObject({ status: 409, body: { code: 'OUTCOME_UNCONFIRMED' } });
-      expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(1);
+      expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(0);
       expect(
         await request('/idempotency/requests/' + key, 'GET', undefined, adminToken),
       ).toMatchObject({ status: 200, body: { outcome: 'UNCONFIRMED', status: 'IN_PROGRESS' } });
+      expect(
+        await prisma.stockBalance.findUniqueOrThrow({ where: { id: originalBalance.id } }),
+      ).toEqual(originalBalance);
+      expect(await prisma.auditEvent.count({ where: { tenantId } })).toBe(originalAudits);
     } finally {
       await prisma.$executeRawUnsafe(
         'DROP TRIGGER qa_reject_receipt_completion_before_update ON "IdempotencyKey"',
@@ -889,7 +897,7 @@ run('Location access through the API (PostgreSQL)', () => {
     expect(
       await request('/inventory/adjustments', 'POST', body, restrictedToken, key),
     ).toMatchObject({ status: 409, body: { code: 'OUTCOME_UNCONFIRMED' } });
-    expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(1);
+    expect(await prisma.stockMovement.count({ where: { tenantId, sourceId: key } })).toBe(0);
   });
 
   it('keeps failed and legacy receipts unconfirmed rather than treating them as safe to retry', async () => {

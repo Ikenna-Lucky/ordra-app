@@ -1,3 +1,4 @@
+import { PostingRequest } from '../idempotency/posting-request';
 import { Injectable } from '@nestjs/common';
 import { LocationAccess } from './location-access';
 
@@ -8,6 +9,7 @@ export type TenantContext = {
   userId?: string;
   membershipId?: string;
   locationAccess?: LocationAccess;
+  postingRequest?: PostingRequest;
 };
 
 @Injectable()
@@ -24,6 +26,7 @@ export class TenancyService {
       userId: context.userId,
       membershipId: context.membershipId,
       locationAccess: context.locationAccess,
+      postingRequest: context.postingRequest,
     };
   }
 }

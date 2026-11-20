@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import { PrismaService } from '../database/prisma.service';
 import { IdempotencyInterceptor } from './idempotency.interceptor';
+import { REQUIRE_IDEMPOTENCY } from './require-idempotency.decorator';
 
 describe('Workflow request recovery', () => {
   it('does not replay a response after the actor loses a location assignment', async () => {
@@ -49,8 +50,13 @@ describe('Workflow request recovery', () => {
     const interceptor = new IdempotencyInterceptor({
       idempotencyKey: db,
     } as unknown as PrismaService);
-    const run = (req: ReturnType<typeof request>, handler: { handle: jest.Mock }) =>
-      lastValueFrom(
+    const run = (
+      req: ReturnType<typeof request>,
+      handler: { handle: jest.Mock },
+      required = false,
+    ) => {
+      Reflect.defineMetadata(REQUIRE_IDEMPOTENCY, required, handler.handle);
+      return lastValueFrom(
         interceptor.intercept(
           {
             switchToHttp: () => ({ getRequest: () => req }),
@@ -60,6 +66,7 @@ describe('Workflow request recovery', () => {
           handler,
         ),
       );
+    };
     return { db, run };
   }
   it('replays a completed result without executing the stock operation twice', async () => {
@@ -86,6 +93,16 @@ describe('Workflow request recovery', () => {
     const handler = { handle: jest.fn(() => throwError(() => new Error('connection lost'))) };
     await expect(run(request(), handler)).rejects.toThrow('connection lost');
     await expect(run(request(), handler)).rejects.toThrow('outcome needs verification');
+    expect(handler.handle).toHaveBeenCalledTimes(1);
+  });
+  it('does not report success when a required posting omits its transaction receipt', async () => {
+    const { run, db } = setup();
+    const handler = { handle: jest.fn(() => of({ id: 'not-transactional' })) };
+    await expect(run(request(), handler, true)).rejects.toThrow(
+      'did not complete its request receipt',
+    );
+    expect(db.update).not.toHaveBeenCalled();
+    await expect(run(request(), handler, true)).rejects.toThrow('outcome needs verification');
     expect(handler.handle).toHaveBeenCalledTimes(1);
   });
   it('does not rerun a committed operation if saving its response fails', async () => {

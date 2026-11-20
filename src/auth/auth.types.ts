@@ -1,3 +1,4 @@
+import { PostingRequest } from '../idempotency/posting-request';
 import { Request } from 'express';
 import { LocationAccess } from '../tenancy/location-access';
 
@@ -7,6 +8,7 @@ export type AuthenticatedUserContext = {
   userId: string;
   membershipId: string;
   locationAccess?: LocationAccess;
+  postingRequest?: PostingRequest;
 };
 
 export type AuthenticatedRequest = Request & {

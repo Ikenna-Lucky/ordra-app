@@ -27,6 +27,7 @@ import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { nextDocumentReference } from '../common/document-sequences';
 import { isEarlierAccountingDate } from '../common/accounting-date';
 import { PrismaService } from '../database/prisma.service';
+import { postingTransaction } from '../idempotency/posting-transaction';
 import { FinanceService } from '../finance/finance.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import {
@@ -365,7 +366,9 @@ export class PurchasingService {
   async postSupplierBill(context: TenantContext, billId: string, dto: PostSupplierBillDto) {
     const postedAt = dto.postedAt ? new Date(dto.postedAt) : new Date();
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const bill = await tx.supplierBill.findFirst({
           where: { AND: supplierBillWhere(context), id: billId, tenantId: context.tenantId },
@@ -462,7 +465,9 @@ export class PurchasingService {
   ) {
     const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const bill = await tx.supplierBill.findFirst({
           where: { AND: supplierBillWhere(context), id: billId, tenantId: context.tenantId },
@@ -583,7 +588,7 @@ export class PurchasingService {
 
     this.assertDateOrder(orderDate, expectedDate);
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       await this.assertSupplier(context, dto.supplierId, tx);
       await this.assertBranch(context, dto.branchId, tx);
       await this.assertWarehouse(context, dto.warehouseId, tx, dto.branchId);
@@ -622,7 +627,7 @@ export class PurchasingService {
   }
 
   async updateDraftOrder(context: TenantContext, orderId: string, dto: UpdatePurchaseOrderDto) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },
@@ -711,7 +716,7 @@ export class PurchasingService {
   }
 
   async submitOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },
@@ -761,7 +766,7 @@ export class PurchasingService {
   }
 
   async cancelOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
       });
@@ -825,7 +830,9 @@ export class PurchasingService {
   async receiveOrder(context: TenantContext, orderId: string, dto: ReceivePurchaseOrderDto) {
     const receivedAt = dto.receivedAt ? new Date(dto.receivedAt) : new Date();
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const order = await tx.purchaseOrder.findFirst({
           where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -1024,7 +1031,9 @@ export class PurchasingService {
   ) {
     const billDate = dto.billDate ? new Date(dto.billDate) : new Date();
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const receipt = await tx.purchaseReceipt.findFirst({
           where: { AND: purchaseReceiptWhere(context), id: receiptId, tenantId: context.tenantId },
@@ -1163,7 +1172,7 @@ export class PurchasingService {
     decision: PurchaseOrderApprovalDecision,
     dto: DecidePurchaseOrderDto,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
         include: { lines: true },

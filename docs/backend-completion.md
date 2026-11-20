@@ -28,7 +28,7 @@ consolidation need separate scope decisions.
 | SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                  |
 | SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                  |
 | DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                  |
-| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | In progress; manual recovery |
+| DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | Verified locally; legacy limits below |
 | DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Open                              |
 | FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required      |
 | FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                        | Open                              |
@@ -319,3 +319,38 @@ and actor mismatch, permission/location revocation, tenant-safe investigation,
 legacy receipts and a committed stock posting whose receipt-completion write
 is forced to fail. Lint, typecheck, schema validation and build passed. All 49
 migrations are applied to ordra_test. Hosted CI for this patch remains pending.
+
+## Step 3: atomic posting receipts
+
+The 36 protected commands now commit their saved response inside the business
+transaction. Request identity travels explicitly through the authenticated tenant
+context. The transaction checks and locks the tenant/key receipt before changing
+business records, then saves the response before commit. Existing transaction
+isolation levels and options are retained. The interceptor no longer saves a
+second response after a protected transaction commits, and refuses to report a
+protected command as successful without its transaction receipt.
+
+A receipt-storage failure now rolls back the posting and audit together. A lost
+commit acknowledgement or HTTP response leaves a durable COMPLETED receipt whose
+response is replayed by the unchanged retry, including on another API process.
+This supersedes the commit-to-response gap described at the previous checkpoint
+for newly executed protected commands. No schema migration is required.
+
+Older unresolved receipts remain blocked. Failures before the transaction starts
+and optional mutations without a business transaction retain conservative manual
+investigation; no reset or blind retry was added. The runbook covers these cases.
+Rollout must drain older API instances before relying on the new guarantee.
+
+DATA-02 is verified locally for the existing core posting commands, with those
+legacy/manual limits. Financial limits and exact rounding (DATA-03), and period
+creation/close concurrency remain in Step 3. This is not a full Step 3 completion
+or production-readiness claim.
+
+Local verification on 20 November 2026: all 146 unit tests across 42 suites and
+all 76 PostgreSQL integration tests across nine suites passed, with no skips in
+their respective commands. Lint, typecheck and build passed. Regression evidence
+includes lost responses, lost commit acknowledgements, journal/stock/audit rollback
+on receipt-storage failure, unchanged retry replay, and conservative handling of
+pre-transaction failures. Tests used ordra_test in the existing PostgreSQL
+container. No development/production data or deployments were changed. Hosted
+CI for this patch remains pending.

@@ -8,6 +8,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma, StockCountStatus, StockMovementType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../database/prisma.service';
+import { postingTransaction } from '../idempotency/posting-transaction';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { CreateStockCountDto } from './dto/create-stock-count.dto';
 import { CreateStockTransferDto } from './dto/create-stock-transfer.dto';
@@ -71,7 +72,9 @@ export class InventoryService {
   async reserveStock(context: TenantContext, dto: CreateStockReservationDto) {
     const quantity = new Prisma.Decimal(dto.quantity);
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         await this.assertProduct(context, dto.productId, tx);
         await this.assertWarehouse(context, dto.warehouseId, tx);
@@ -165,7 +168,9 @@ export class InventoryService {
     reservationId: string,
     dto: ReleaseStockReservationDto,
   ) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const reservation = await tx.stockReservation.findFirst({
           where: {
@@ -284,7 +289,7 @@ export class InventoryService {
       throw new BadRequestException('Source and destination warehouses must be different.');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       await this.assertWarehouse(context, dto.sourceWarehouseId, tx);
       await this.assertWarehouse(context, dto.destinationWarehouseId, tx);
 
@@ -331,7 +336,9 @@ export class InventoryService {
   }
 
   async dispatchTransfer(context: TenantContext, transferId: string) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const transfer = await tx.stockTransfer.findFirst({
           where: { AND: transferWhere(context), id: transferId, tenantId: context.tenantId },
@@ -453,7 +460,9 @@ export class InventoryService {
   }
 
   async receiveTransfer(context: TenantContext, transferId: string) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const transfer = await tx.stockTransfer.findFirst({
           where: { AND: transferWhere(context), id: transferId, tenantId: context.tenantId },
@@ -560,7 +569,9 @@ export class InventoryService {
   async quarantineStock(context: TenantContext, dto: QuarantineStockDto) {
     const quantity = new Prisma.Decimal(dto.quantity);
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         await this.assertProduct(context, dto.productId, tx);
         await this.assertWarehouse(context, dto.warehouseId, tx);
@@ -636,7 +647,9 @@ export class InventoryService {
   async releaseQuarantinedStock(context: TenantContext, dto: QuarantineStockDto) {
     const quantity = new Prisma.Decimal(dto.quantity);
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         await this.assertProduct(context, dto.productId, tx);
         await this.assertWarehouse(context, dto.warehouseId, tx);
@@ -721,7 +734,7 @@ export class InventoryService {
   async createStockCount(context: TenantContext, dto: CreateStockCountDto) {
     const productIds = [...new Set(dto.productIds)];
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       await this.assertWarehouse(context, dto.warehouseId, tx);
 
       for (const productId of productIds) {
@@ -784,7 +797,7 @@ export class InventoryService {
   ) {
     const physicalQty = new Prisma.Decimal(dto.physicalQty);
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const line = await tx.stockCountLine.findFirst({
         where: {
           AND: countLineWhere(context),
@@ -848,7 +861,7 @@ export class InventoryService {
   }
 
   async submitStockCount(context: TenantContext, countId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const count = await tx.stockCount.findFirst({
         where: { AND: warehouseRecordWhere(context), id: countId, tenantId: context.tenantId },
         include: { lines: true },
@@ -888,7 +901,9 @@ export class InventoryService {
   }
 
   async postStockCount(context: TenantContext, countId: string) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const count = await tx.stockCount.findFirst({
           where: { AND: warehouseRecordWhere(context), id: countId, tenantId: context.tenantId },
@@ -1027,7 +1042,7 @@ export class InventoryService {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await postingTransaction(this.prisma, context, async (tx) => {
       await this.assertProduct(context, dto.productId, tx);
       await this.assertWarehouse(context, dto.warehouseId, tx);
 

@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
+import { postingTransaction } from '../idempotency/posting-transaction';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
@@ -120,7 +121,7 @@ export class FinanceService {
       throw new BadRequestException('Unknown finance posting role.');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const account = await tx.chartAccount.findFirst({
         where: { id: dto.accountId, tenantId: context.tenantId },
       });
@@ -168,7 +169,7 @@ export class FinanceService {
     const periodEnd = new Date(dto.periodEnd);
     this.assertDateOrder(periodStart, periodEnd, 'Period end cannot be before period start.');
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       // Period overlap creates ambiguous posting rules, so reject it at creation time.
       const overlappingPeriod = await tx.accountingPeriod.findFirst({
         where: {
@@ -202,7 +203,7 @@ export class FinanceService {
   }
 
   async lockAccountingPeriod(context: TenantContext, periodId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const period = await tx.accountingPeriod.findFirst({
         where: { id: periodId, tenantId: context.tenantId },
       });
@@ -483,7 +484,7 @@ export class FinanceService {
     this.assertDateOrder(periodStart, periodEnd, 'Bank statement period end cannot be before start.');
     const reference = dto.reference.toUpperCase();
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const bankAccount = await tx.bankAccount.findFirst({
         where: { id: dto.bankAccountId, tenantId: context.tenantId, isActive: true },
       });
@@ -554,7 +555,9 @@ export class FinanceService {
     lineId: string,
     dto: MatchBankStatementLineDto,
   ) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const line = await tx.bankStatementLine.findFirst({
           where: {
@@ -628,7 +631,9 @@ export class FinanceService {
     matchId: string,
     dto: ReverseBankReconciliationMatchDto,
   ) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const match = await tx.bankReconciliationMatch.findFirst({
           where: {
@@ -707,7 +712,7 @@ export class FinanceService {
     const journalDate = new Date(dto.journalDate);
     const reference = dto.reference.toUpperCase();
 
-    return this.prisma.$transaction(async (tx) => {
+    return postingTransaction(this.prisma, context, async (tx) => {
       const period = await this.findOpenPeriodForDate(context, journalDate, tx);
       const lineDrafts = await this.buildJournalLineDrafts(context, dto.lines, tx);
       this.assertBalancedJournal(lineDrafts);
@@ -750,7 +755,9 @@ export class FinanceService {
   }
 
   async postJournal(context: TenantContext, journalId: string) {
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const journal = await tx.journal.findFirst({
           where: { id: journalId, tenantId: context.tenantId },
@@ -817,7 +824,9 @@ export class FinanceService {
     const reversalDate = dto.reversalDate ? new Date(dto.reversalDate) : new Date();
     const reference = dto.reference.toUpperCase();
 
-    return this.prisma.$transaction(
+    return postingTransaction(
+      this.prisma,
+      context,
       async (tx) => {
         const journal = await tx.journal.findFirst({
           where: { id: journalId, tenantId: context.tenantId },

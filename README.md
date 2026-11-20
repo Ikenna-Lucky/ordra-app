@@ -293,3 +293,11 @@ Administrators with `audit.events.read` and all-location access can investigate
 [posting recovery runbook](docs/posting-recovery.md) for uncertain outcomes.
 This read-only endpoint cannot reset or rerun a posting. Apply the additive
 `20261120180000_posting_request_details` migration before starting this API.
+
+Protected postings now save the completed response inside the same transaction
+as the business changes and audit history. If receipt storage fails, the posting
+rolls back; if the commit acknowledgement or HTTP response is lost, an unchanged
+retry retrieves the saved result without posting again. All API instances must
+run this version for that guarantee. Older unresolved receipts and failures before
+the transaction remain blocked under the recovery runbook. No additional schema
+migration is required for atomic receipt completion.

@@ -12,6 +12,7 @@ export function tenantContextFromRequest(request: Request): TenantContext {
       userId: authenticatedRequest.auth.userId,
       membershipId: authenticatedRequest.auth.membershipId,
       locationAccess: authenticatedRequest.auth.locationAccess,
+      postingRequest: authenticatedRequest.auth.postingRequest,
     };
   }
 
