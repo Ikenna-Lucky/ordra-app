@@ -2,6 +2,7 @@ import { appConfigValidation } from './app-config.validation';
 
 const base = {
   NODE_ENV: 'production',
+  PUBLIC_APP_URL: 'https://app.ordra.example',
   DATABASE_URL: 'postgresql://user:password@database.example/ordra',
   TENANT_PROVISIONING_TOKEN: 'test-only-provisioning-token-at-least-32-chars',
   CORS_ALLOWED_ORIGINS: 'https://app.ordra.example',
@@ -26,6 +27,23 @@ describe('production deployment configuration', () => {
     ).toThrow();
     expect(() =>
       appConfigValidation({ ...base, CORS_ALLOWED_ORIGINS: 'https://app.ordra.example/path' }),
+    ).toThrow();
+  });
+});
+
+describe('onboarding email configuration', () => {
+  it('requires Gmail credentials only when Gmail delivery is enabled', () => {
+    expect(() =>
+      appConfigValidation({ ...base, ONBOARDING_EMAIL_PROVIDER: 'disabled' }),
+    ).not.toThrow();
+    expect(() => appConfigValidation({ ...base, ONBOARDING_EMAIL_PROVIDER: 'gmail' })).toThrow();
+  });
+  it('rejects non-HTTPS production invitation origins and URLs with paths', () => {
+    expect(() =>
+      appConfigValidation({ ...base, PUBLIC_APP_URL: 'http://app.ordra.example' }),
+    ).toThrow();
+    expect(() =>
+      appConfigValidation({ ...base, PUBLIC_APP_URL: 'https://app.ordra.example/path' }),
     ).toThrow();
   });
 });

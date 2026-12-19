@@ -1,3 +1,4 @@
+import { assertMoneyMinor } from '../common/money';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   AccountingPeriodStatus,
@@ -1364,8 +1365,8 @@ export class FinanceService {
           await this.assertTenantProduct(context, line.productId, tx);
         }
 
-        const debitMinor = line.debitMinor ?? 0;
-        const creditMinor = line.creditMinor ?? 0;
+        const debitMinor = assertMoneyMinor(line.debitMinor ?? 0, 'Journal debit');
+        const creditMinor = assertMoneyMinor(line.creditMinor ?? 0, 'Journal credit');
 
         if (debitMinor <= 0 && creditMinor <= 0) {
           throw new BadRequestException('Journal line must have either a debit or credit amount.');
@@ -1765,7 +1766,7 @@ export class FinanceService {
       select: { baseCurrency: true },
     });
 
-    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, tenant?.baseCurrency ?? 'NGN');
+    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, tenant?.baseCurrency ?? 'USD');
   }
 
   private async assertTenantPartner(

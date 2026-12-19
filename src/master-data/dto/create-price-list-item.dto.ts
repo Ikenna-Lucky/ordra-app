@@ -1,3 +1,4 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { IsDateString, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 export class CreatePriceListItemDto {
@@ -6,7 +7,7 @@ export class CreatePriceListItemDto {
 
   @IsInt()
   @Min(0)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   unitPriceMinor!: number;
 
   @IsOptional()

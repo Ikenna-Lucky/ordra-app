@@ -1,5 +1,11 @@
-import { OrderVersionDto } from '../common/dto/order-version.dto';
-import { assertOrderVersion, orderChanged } from '../common/order-version';
+import {
+  allocateMinorAmount,
+  assertMoneyMinor,
+  assertStoredQuantity,
+  convertStoredQuantity,
+  documentTotals,
+  lineAmountMinor,
+} from '../common/money';
 import {
   branchWhere,
   creditNoteWhere,
@@ -1086,10 +1092,16 @@ export class SalesService {
           throw new BadRequestException('Credit note reference already exists for this tenant.');
         }
 
+        await tx.$queryRaw`SELECT "id" FROM "Invoice"
+          WHERE "tenantId" = ${context.tenantId} AND "id" = ${invoice.id} FOR UPDATE`;
         const invoiceLinesByDispatchLineId = new Map(
           invoice.lines.map((line) => [line.dispatchLineId, line]),
         );
         const creditLineDrafts = [];
+        const allocations = new Map<
+          string,
+          { quantity: Prisma.Decimal; subtotalMinor: number; taxMinor: number }
+        >();
 
         for (const returnLine of returnRecord.lines) {
           const creditQty = returnLine.receivedQty.minus(returnLine.creditedQty);
@@ -1109,9 +1121,37 @@ export class SalesService {
             );
           }
 
-          const ratio = creditQty.div(invoiceLine.quantity);
-          const lineSubtotalMinor = Math.round(invoiceLine.lineSubtotalMinor * ratio.toNumber());
-          const taxTotalMinor = Math.round(invoiceLine.taxTotalMinor * ratio.toNumber());
+          let allocated = allocations.get(invoiceLine.id);
+          if (!allocated) {
+            const previous = await tx.creditNoteLine.aggregate({
+              where: { tenantId: context.tenantId, invoiceLineId: invoiceLine.id },
+              _sum: { quantity: true, lineSubtotalMinor: true, taxTotalMinor: true },
+            });
+            allocated = {
+              quantity: previous._sum.quantity ?? new Prisma.Decimal(0),
+              subtotalMinor: previous._sum.lineSubtotalMinor ?? 0,
+              taxMinor: previous._sum.taxTotalMinor ?? 0,
+            };
+          }
+          const lineSubtotalMinor = allocateMinorAmount(
+            invoiceLine.lineSubtotalMinor,
+            creditQty,
+            invoiceLine.quantity,
+            allocated.quantity,
+            allocated.subtotalMinor,
+          );
+          const taxTotalMinor = allocateMinorAmount(
+            invoiceLine.taxTotalMinor,
+            creditQty,
+            invoiceLine.quantity,
+            allocated.quantity,
+            allocated.taxMinor,
+          );
+          allocations.set(invoiceLine.id, {
+            quantity: allocated.quantity.plus(creditQty),
+            subtotalMinor: allocated.subtotalMinor + lineSubtotalMinor,
+            taxMinor: allocated.taxMinor + taxTotalMinor,
+          });
           const lineTotalMinor = lineSubtotalMinor + taxTotalMinor;
 
           creditLineDrafts.push({
@@ -1193,6 +1233,7 @@ export class SalesService {
     invoiceId: string,
     dto: RecordInvoicePaymentDto,
   ) {
+    assertMoneyMinor(dto.amountMinor, 'Payment amount');
     const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
 
     return postingTransaction(
@@ -1369,8 +1410,6 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (order.status !== SalesOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft sales orders can be updated.');
       }
@@ -1397,18 +1436,6 @@ export class SalesService {
 
       const lineDrafts = dto.lines ? await this.buildLineDrafts(context, dto.lines, tx) : undefined;
       const totals = lineDrafts ? this.calculateTotals(lineDrafts) : undefined;
-
-      const claimed = await tx.salesOrder.updateMany({
-        where: {
-          AND: salesOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       if (lineDrafts) {
         await tx.salesOrderLine.deleteMany({
@@ -1453,7 +1480,7 @@ export class SalesService {
           entityId: order.id,
           metadata: {
             reference: order.reference,
-            version: updatedOrder.version,
+
             lineCount: updatedOrder.lines.length,
           },
         },
@@ -1463,7 +1490,7 @@ export class SalesService {
     });
   }
 
-  async submitOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
+  async submitOrder(context: TenantContext, orderId: string) {
     return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.salesOrder.findFirst({
         where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -1474,8 +1501,6 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (order.status !== SalesOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft sales orders can be submitted.');
       }
@@ -1483,18 +1508,6 @@ export class SalesService {
       if (order.lines.length === 0) {
         throw new BadRequestException('Sales order must have at least one line before submission.');
       }
-
-      const claimed = await tx.salesOrder.updateMany({
-        where: {
-          AND: salesOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const updatedOrder = await tx.salesOrder.update({
         where: { AND: salesOrderWhere(context), id: order.id },
@@ -1525,7 +1538,7 @@ export class SalesService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
+  async cancelOrder(context: TenantContext, orderId: string) {
     return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.salesOrder.findFirst({
         where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -1535,26 +1548,12 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (
         order.status !== SalesOrderStatus.DRAFT &&
         order.status !== SalesOrderStatus.AWAITING_APPROVAL
       ) {
         throw new BadRequestException('Only draft or awaiting approval orders can be cancelled.');
       }
-
-      const claimed = await tx.salesOrder.updateMany({
-        where: {
-          AND: salesOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const updatedOrder = await tx.salesOrder.update({
         where: { AND: salesOrderWhere(context), id: order.id },
@@ -1616,7 +1615,6 @@ export class SalesService {
             where: { AND: salesOrderWhere(context), id: order.id },
             data: {
               reservationStatus: SalesOrderReservationStatus.RESERVED,
-              version: { increment: 1 },
             },
             include: this.orderInclude(),
           });
@@ -1686,7 +1684,6 @@ export class SalesService {
             where: { AND: salesOrderWhere(context), id: order.id },
             data: {
               reservationStatus: SalesOrderReservationStatus.SHORTAGE,
-              version: { increment: 1 },
             },
             include: this.orderInclude(),
           });
@@ -1764,7 +1761,6 @@ export class SalesService {
           where: { AND: salesOrderWhere(context), id: order.id },
           data: {
             reservationStatus: SalesOrderReservationStatus.RESERVED,
-            version: { increment: 1 },
           },
           include: this.orderInclude(),
         });
@@ -1953,7 +1949,6 @@ export class SalesService {
             reservationStatus: allStockedLinesFulfilled
               ? SalesOrderReservationStatus.RELEASED
               : SalesOrderReservationStatus.PARTIALLY_RESERVED,
-            version: { increment: 1 },
           },
           include: this.orderInclude(),
         });
@@ -2029,15 +2024,49 @@ export class SalesService {
         dto.dueDate ??
         this.addDays(invoiceDate, dispatch.salesOrder.customer.paymentTermsDays).toISOString();
       this.assertDateOrder(invoiceDate, new Date(dueDate));
-      const invoiceLineDrafts = dispatch.lines.map((line) => {
-        const ratio = line.quantity.div(line.salesOrderLine.baseQty);
-        const lineSubtotalMinor = Math.round(
-          line.salesOrderLine.lineSubtotalMinor * ratio.toNumber(),
+      // Different dispatches allocate against amounts committed by earlier invoices.
+      await tx.$queryRaw`SELECT "id" FROM "SalesOrder"
+        WHERE "tenantId" = ${context.tenantId} AND "id" = ${dispatch.salesOrderId} FOR UPDATE`;
+      const invoiceLineDrafts = [];
+      const allocations = new Map<
+        string,
+        { quantity: Prisma.Decimal; subtotalMinor: number; taxMinor: number }
+      >();
+      for (const line of dispatch.lines) {
+        let allocated = allocations.get(line.salesOrderLineId);
+        if (!allocated) {
+          const previous = await tx.invoiceLine.aggregate({
+            where: { tenantId: context.tenantId, salesOrderLineId: line.salesOrderLineId },
+            _sum: { quantity: true, lineSubtotalMinor: true, taxTotalMinor: true },
+          });
+          allocated = {
+            quantity: previous._sum.quantity ?? new Prisma.Decimal(0),
+            subtotalMinor: previous._sum.lineSubtotalMinor ?? 0,
+            taxMinor: previous._sum.taxTotalMinor ?? 0,
+          };
+        }
+        const lineSubtotalMinor = allocateMinorAmount(
+          line.salesOrderLine.lineSubtotalMinor,
+          line.quantity,
+          line.salesOrderLine.baseQty,
+          allocated.quantity,
+          allocated.subtotalMinor,
         );
-        const taxTotalMinor = Math.round(line.salesOrderLine.taxTotalMinor * ratio.toNumber());
+        const taxTotalMinor = allocateMinorAmount(
+          line.salesOrderLine.taxTotalMinor,
+          line.quantity,
+          line.salesOrderLine.baseQty,
+          allocated.quantity,
+          allocated.taxMinor,
+        );
+        allocations.set(line.salesOrderLineId, {
+          quantity: allocated.quantity.plus(line.quantity),
+          subtotalMinor: allocated.subtotalMinor + lineSubtotalMinor,
+          taxMinor: allocated.taxMinor + taxTotalMinor,
+        });
         const lineTotalMinor = lineSubtotalMinor + taxTotalMinor;
 
-        return {
+        invoiceLineDrafts.push({
           tenantId: context.tenantId,
           salesOrderLineId: line.salesOrderLineId,
           dispatchLineId: line.id,
@@ -2049,8 +2078,8 @@ export class SalesService {
           lineSubtotalMinor,
           taxTotalMinor,
           lineTotalMinor,
-        };
-      });
+        });
+      }
       const totals = this.calculateInvoiceTotals(invoiceLineDrafts);
 
       if (totals.grandTotalMinor <= 0) {
@@ -2124,26 +2153,12 @@ export class SalesService {
         throw new NotFoundException('Sales order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (
         order.status !== SalesOrderStatus.AWAITING_APPROVAL ||
         order.approvalStatus !== SalesOrderApprovalStatus.PENDING
       ) {
         throw new BadRequestException('Only pending sales orders can receive approval decisions.');
       }
-
-      const claimed = await tx.salesOrder.updateMany({
-        where: {
-          AND: salesOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const nextState = this.nextApprovalState(decision);
 
@@ -2245,7 +2260,7 @@ export class SalesService {
         await this.assertTaxCode(context, line.taxCodeId, tx);
       }
 
-      const orderedQty = new Prisma.Decimal(line.orderedQty);
+      const orderedQty = assertStoredQuantity(line.orderedQty);
       const baseQty = await this.toBaseQuantity(
         context,
         product.id,
@@ -2255,12 +2270,7 @@ export class SalesService {
         tx,
       );
       const discountMinor = line.discountMinor ?? 0;
-      const lineSubtotalMinor =
-        Math.round(line.unitPriceMinor * Number(orderedQty)) - discountMinor;
-
-      if (lineSubtotalMinor < 0) {
-        throw new BadRequestException('Sales order line discount cannot exceed line subtotal.');
-      }
+      const lineSubtotalMinor = lineAmountMinor(line.unitPriceMinor, orderedQty, discountMinor);
 
       drafts.push({
         tenantId: context.tenantId,
@@ -2284,27 +2294,13 @@ export class SalesService {
   private calculateTotals(
     lines: Array<{ lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number }>,
   ) {
-    return lines.reduce(
-      (totals, line) => ({
-        subtotalMinor: totals.subtotalMinor + line.lineSubtotalMinor,
-        taxTotalMinor: totals.taxTotalMinor + line.taxTotalMinor,
-        grandTotalMinor: totals.grandTotalMinor + line.lineTotalMinor,
-      }),
-      { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
-    );
+    return documentTotals(lines);
   }
 
   private calculateInvoiceTotals(
     lines: Array<{ lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number }>,
   ) {
-    return lines.reduce(
-      (totals, line) => ({
-        subtotalMinor: totals.subtotalMinor + line.lineSubtotalMinor,
-        taxTotalMinor: totals.taxTotalMinor + line.taxTotalMinor,
-        grandTotalMinor: totals.grandTotalMinor + line.lineTotalMinor,
-      }),
-      { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
-    );
+    return documentTotals(lines);
   }
 
   private orderInclude() {
@@ -2552,7 +2548,7 @@ export class SalesService {
       throw new BadRequestException('No product unit conversion exists to the base unit.');
     }
 
-    return quantity.mul(conversion.factor);
+    return convertStoredQuantity(quantity, conversion.factor);
   }
 
   private async assertCustomer(
@@ -2637,7 +2633,7 @@ export class SalesService {
       select: { baseCurrency: true },
     });
 
-    return tenant?.baseCurrency ?? 'NGN';
+    return tenant?.baseCurrency ?? 'USD';
   }
 
   private async tenantTaxCompliancePolicy(context: TenantContext, tx: Prisma.TransactionClient) {
@@ -2686,7 +2682,7 @@ export class SalesService {
 
     return documentLocalizationSnapshot({
       countryCode: tenant?.countryCode ?? 'NG',
-      baseCurrency: tenant?.baseCurrency ?? 'NGN',
+      baseCurrency: tenant?.baseCurrency ?? 'USD',
       timezone: 'Africa/Lagos',
       locale: 'en-NG',
     });
@@ -2699,9 +2695,7 @@ export class SalesService {
   ) {
     const baseCurrency = await this.tenantBaseCurrency(context, tx);
 
-    return requestedCurrencyCode
-      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
-      : baseCurrency;
+    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode ?? baseCurrency, baseCurrency);
   }
 
   private assertDateOrder(orderDate: Date, dueDate?: Date) {

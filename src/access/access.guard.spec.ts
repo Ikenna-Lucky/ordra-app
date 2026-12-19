@@ -6,6 +6,10 @@ import { REQUIRED_PERMISSION_KEY } from '../common/decorators/require-permission
 import { AccessGuard } from './access.guard';
 
 describe('AccessGuard', () => {
+  it('denies operations without an explicit permission policy', async () => {
+    const guard = new AccessGuard(reflector(''), {} as never, {} as never);
+    await expect(guard.canActivate(executionContext({}, 'GET'))).rejects.toBeInstanceOf(ForbiddenException);
+  });
   it('checks subscription access before tenant permissions', async () => {
     const session = sessionFixture(TenantSubscriptionStatus.READ_ONLY);
     const guard = new AccessGuard(

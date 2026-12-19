@@ -17,30 +17,30 @@ consolidation need separate scope decisions.
 
 ## Acceptance gates
 
-| ID       | Work package               | Acceptance criteria                                                                                                                                               | Status                            |
-| -------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                          | Passed; user confirmed hosted CI  |
-| SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                              | Verified against local PostgreSQL |
-| SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                    | Verified locally; limits below    |
-| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together  | Verified locally                  |
-| SEC-04   | Account lifecycle          | Invitation acceptance, verification, password recovery, session management and privileged MFA verified                                                            | Open; Step 6                      |
-| SEC-05   | Private report ownership   | Private reports, snapshots, files and job details remain owner-only; only creators can edit or archive definitions                                                | Verified locally                  |
-| SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                  |
-| SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                  |
-| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                  |
+| ID       | Work package               | Acceptance criteria                                                                                                                                               | Status                                |
+| -------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| BASE-01  | Repeatable checks          | Lint, types, build and tests pass; CI applies migrations to isolated PostgreSQL and runs integration tests without skips                                          | Passed; user confirmed hosted CI      |
+| SEC-01   | Member response privacy    | Listing, inviting, activating and disabling members return only public user fields; stored credentials remain intact                                              | Verified against local PostgreSQL     |
+| SEC-02   | Scoped access              | Tenant, branch and warehouse boundaries hold for reads, commands, reports, downloads and jobs; negative integration tests pass                                    | Verified locally; limits below        |
+| SEC-03   | Identity administration    | Privilege delegation and last-admin rules enforced; invitations cannot change another tenant's shared user identity; sensitive changes and audit commit together  | Verified locally                      |
+| SEC-04   | Account lifecycle          | Invitation acceptance, verification, password recovery, session management and privileged MFA verified                                                            | Open; Step 6                          |
+| SEC-05   | Private report ownership   | Private reports, snapshots, files and job details remain owner-only; only creators can edit or archive definitions                                                | Verified locally                      |
+| SEC-06   | Document/export access     | Requests and downloads require source permissions; export workers recheck authority; expiry and private-file ownership enforced                                   | Verified locally                      |
+| SEC-07   | Login throttling           | Tenant and platform login limits persist across instances; concurrent attempts cannot bypass limits; untrusted forwarded headers cannot change the client address | Verified locally                      |
+| DATA-01  | Stock integrity            | Concurrent adjustments preserve all movements and cannot reduce stock below reserved/quarantined quantities; duplicate product lines handled                      | Verified locally                      |
 | DATA-02  | Command integrity          | Stale edits/approvals rejected; critical commands require idempotency; uncertain outcomes have a safe recovery process                                            | Verified locally; legacy limits below |
-| DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Open                              |
-| FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required      |
-| FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                        | Open                              |
-| FIN-03   | Reports                    | Posted-only totals, accurate historical aging, correct ledger opening balances and subledger/GL reconciliation                                                    | Open                              |
-| FLOW-01  | Sales completion           | Stocked, service and mixed invoices; partial fulfilment, backorders and cancellations verified                                                                    | Open                              |
-| FLOW-02  | Corrections and settlement | Paid-invoice refunds, supplier returns, allocations, payment voids and source-document reversals verified                                                         | Open                              |
-| FLOW-03  | Warehouse and banking      | Count cut-offs, transfer shortages/losses, write-offs, bank charges and cash/bank corrections verified                                                            | Open                              |
-| ASYNC-01 | Deliverable jobs           | Real PDF/email/report outputs, business notifications, import preview and migration reconciliation                                                                | Open                              |
-| ASYNC-02 | Recovery                   | Worker leases/retries, authorization rechecks, webhook replay/recovery and provider selection verified                                                            | Open                              |
-| OPS-01   | Performance                | Paginated queries and representative concurrency/load tests meet agreed workload targets                                                                          | Open                              |
-| OPS-02   | Recovery and release       | Database/file restore drill, alert delivery, migration rehearsal, rollback and incident ownership evidenced                                                       | Open                              |
-| PILOT-01 | Controlled pilot           | Complete purchase-to-payment and order-to-cash examples reconcile with accountant and pilot users                                                                 | Open                              |
+| DATA-03  | Financial representation   | Money limits match storage; exact rounding and partial-document remainder rules verified                                                                          | Verified locally; storage cap below   |
+| FIN-01   | Accounting policy          | Accountant reviews worked examples for costing, receipt clearing, dispatch COGS, adjustments, returns and tax                                                     | Open; policy review required          |
+| FIN-02   | Posting and close          | Stock and ledger effects commit together; controlled accounts protected; period overlap/close races tested                                                        | Open                                  |
+| FIN-03   | Reports                    | Posted-only totals, accurate historical aging, correct ledger opening balances and subledger/GL reconciliation                                                    | Open                                  |
+| FLOW-01  | Sales completion           | Stocked, service and mixed invoices; partial fulfilment, backorders and cancellations verified                                                                    | Open                                  |
+| FLOW-02  | Corrections and settlement | Paid-invoice refunds, supplier returns, allocations, payment voids and source-document reversals verified                                                         | Open                                  |
+| FLOW-03  | Warehouse and banking      | Count cut-offs, transfer shortages/losses, write-offs, bank charges and cash/bank corrections verified                                                            | Open                                  |
+| ASYNC-01 | Deliverable jobs           | Real PDF/email/report outputs, business notifications, import preview and migration reconciliation                                                                | Open                                  |
+| ASYNC-02 | Recovery                   | Worker leases/retries, authorization rechecks, webhook replay/recovery and provider selection verified                                                            | Open                                  |
+| OPS-01   | Performance                | Paginated queries and representative concurrency/load tests meet agreed workload targets                                                                          | Open                                  |
+| OPS-02   | Recovery and release       | Database/file restore drill, alert delivery, migration rehearsal, rollback and incident ownership evidenced                                                       | Open                                  |
+| PILOT-01 | Controlled pilot           | Complete purchase-to-payment and order-to-cash examples reconcile with accountant and pilot users                                                                 | Open                                  |
 
 ## Check commands
 
@@ -354,3 +354,106 @@ on receipt-storage failure, unchanged retry replay, and conservative handling of
 pre-transaction failures. Tests used ordra_test in the existing PostgreSQL
 container. No development/production data or deployments were changed. Hosted
 CI for this patch remains pending.
+
+## Step 3: financial limits and exact rounding
+
+Financial DTO limits now match existing Int money storage. The API supports
+nonnegative amounts up to 2,147,483,647 minor units, and a symmetric negative
+bound on explicitly signed fields. Derived line/document totals are checked
+before persistence; an individually valid price and quantity cannot bypass the
+document limit. Journal line, payment and stock cost service boundaries also
+check amounts. Higher-value storage is not implemented: USD amounts above
+$21,474,836.47 need a separate schema/API decision before accepting that workload.
+
+Prices times quantities and proportional allocations use exact scaled integer
+arithmetic with half-up rounding. Unit conversions must fit Decimal(18,6) exactly
+rather than hiding a rounding difference in the stored base quantity. Subtotal
+and tax allocations consume the cumulative source entitlement less amounts
+already issued, preserving the final remainder across receipts, invoices and
+credits. Source locks protect allocation state, and repeated source lines in
+one generated document share their running allocation.
+
+The full contract and limitations are in money-and-rounding.md. Existing records
+are not rewritten; incompatible historical allocations fail for investigation.
+Tax snapshots remain inputs, not a completed tax engine. Zero-total generated
+documents remain rejected. End-to-end partial fulfilment, correction workflows,
+accounting policy and financial report correctness retain their existing backlog
+entries. No migration is required for this patch. Step 3 still needs period
+creation and close/post concurrency work.
+
+Local verification on 21 November 2026: all 159 unit tests across 43 suites and
+all 85 PostgreSQL integration tests across ten suites passed, with no skips in
+their respective commands. Typecheck and build passed. Coverage includes exact
+half boundaries, maximum stored amounts, combined-total overflow, precision
+rejection, split supplier bills/credits with historical tax snapshots, competing
+invoice allocation, and API validation failures with no document writes. Tests
+used ordra_test in the existing PostgreSQL container. Existing development and
+production records were not changed. Hosted CI for this patch remains pending.
+
+## Currency scope: USD only
+
+The user selected US dollars as the only supported currency on 21 November 2026.
+Operational currency checks reject non-USD values even if they match an old
+workspace currency. Provisioning and market settings reject non-USD profiles;
+market discovery exposes USD profiles only. Master data, sales, purchasing,
+bank statement imports and subscription pricing enforce the same rule. Historic
+snapshot metadata is preserved instead of being relabelled. The storage limit
+remains $21,474,836.47 per stored amount, expressed in cents.
+
+The additive defaults migration does not change existing financial values.
+Separately, the owner explicitly approved clearing disposable ordra_dev demo
+business data. A full pg_dump backup was restored successfully in an isolated
+database before deletion. All 50 migrations were applied to local ordra_dev.
+The reset ran in one serializable transaction with write locks, tenant identity
+checks, explicit business-table selection and exact preservation checks for
+login, sessions, membership, role assignments, branch and warehouse scopes,
+locations, chart accounts, mappings, periods, units, categories and subscription.
+The existing ordra-demo tenant now uses USD. Its products, partners, prices,
+bank account, stock, orders, fulfilment, invoices, bills, credits, payments and
+journals were cleared. Stale request receipts, sequences and demo audit records
+were cleared together; a new demo.business_data.reset audit event records counts.
+The free local demo plan uses USD; no nonzero financial values were relabelled.
+The workspace country and timezone were preserved. No replacement business data
+was seeded into ordra_dev. The full backup and reset receipt remain outside both
+repositories in the chat workspace's ignored private-backups folder.
+
+USD-only verification on 21 November 2026: all 162 unit tests across 43 suites
+and all 90 PostgreSQL integration tests across 11 suites passed. The first
+parallel check run hit two existing security-suite setup timeouts; rerunning
+the full integration suite alone passed without changing timeouts or assertions.
+Backend typecheck, lint and build passed. Frontend typecheck and lint for the
+request-access page passed; its non-USD market choices were removed. Post-reset
+checks confirmed no business records remain, all remaining currency-bearing
+pricing records use USD, and the retained login and setup match their snapshots.
+Hosted CI for the combined patch remains pending.
+
+Currency cleanup: the separate usd-defaults.integration.spec.ts file was removed;
+its three USD-only acceptance tests now live in money-integrity.integration.spec.ts.
+The demo seed again uses ordra-demo, owner@ordra-demo.test and local-demo, so
+future seeding does not create a separate currency-specific workspace or plan.
+The applied USD defaults migration remains part of Prisma's migration history.
+No development records were seeded or changed during this file cleanup.
+Cleanup verification: all ten tests in the combined money integration suite
+passed against ordra_test, along with backend typecheck, lint and diff checks.
+
+## Order revision checks removed at owner request (15 December 2026)
+
+Sales and purchase order edits, submission, cancellation and approval decisions no
+longer require expectedVersion. The shared version DTO/helper, frontend revision
+state/payloads and order counter increments were removed. Existing version columns
+remain unused for database compatibility; no migration or business-data change is
+required. Stock-balance version checks, authorization, business-state validation,
+audit transactions and posting idempotency remain in place. Earlier DATA-02 stale
+order/review guarantees describe historical behavior and no longer apply. Two
+people editing the same draft can overwrite each other's changes; approval reviews
+the current server record without checking which revision the reviewer opened.
+
+Revision-specific integration coverage was replaced by order workflow coverage:
+successive edits and review actions without revision values, state validation and
+audit rollback. Database-backed verification requires a disposable test database.
+
+Removal verification: backend and frontend typecheck/lint passed; backend build
+passed; all 162 unit tests across 43 suites passed. The revised integration tests
+were not executed because no disposable test database was configured and Docker
+was unavailable. The first frontend build compiled and generated pages, then was
+stopped by a Next.js dependency security advisory; no dependencies were changed.

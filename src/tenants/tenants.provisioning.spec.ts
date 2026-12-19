@@ -23,6 +23,12 @@ describe('tenant provisioning access', () => {
   );
 
   beforeEach(() => provisionTenant.mockClear());
+  it('requires an explicit provisioning token in development too', () => {
+    const unsecured = new TenantsController({ provisionTenant } as unknown as TenantsService,
+      {get: () => undefined} as unknown as ConfigService);
+    expect(() => unsecured.provisionTenant(tenant)).toThrow(UnauthorizedException);
+    expect(provisionTenant).not.toHaveBeenCalled();
+  });
 
   it('rejects unauthenticated workspace creation without touching the database', () => {
     expect(() => controller.provisionTenant(tenant)).toThrow(UnauthorizedException);

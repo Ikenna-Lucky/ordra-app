@@ -1,39 +1,25 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { PlatformPaymentProvider } from '@prisma/client';
 import { PaystackCheckoutService } from './paystack-checkout.service';
 import { PlatformCheckoutGatewayService } from './platform-checkout-gateway.service';
 import { StripeCheckoutService } from './stripe-checkout.service';
 
 describe('PlatformCheckoutGatewayService', () => {
-  it('routes NGN market payments to Paystack when available', async () => {
-    const paystack = {
-      initializeCheckout: jest.fn().mockResolvedValue({
-        authorizationUrl: 'https://checkout.paystack.com/access_code',
-        accessCode: 'access_code',
-        reference: 'ORDRA-INV-001',
-      }),
-    };
+  it('rejects non-USD checkout before contacting either provider', async () => {
+    const paystack = { initializeCheckout: jest.fn() };
     const stripe = { initializeCheckout: jest.fn() };
     const service = new PlatformCheckoutGatewayService(
       config({ PAYMENT_GATEWAY_PROVIDER: 'auto' }) as never,
       paystack as never,
       stripe as never,
     );
-
-    await expect(
-      service.initializeCheckout(checkoutInput({ currencyCode: 'NGN' })),
-    ).resolves.toEqual({
-      provider: PlatformPaymentProvider.PAYSTACK,
-      authorizationUrl: 'https://checkout.paystack.com/access_code',
-      accessCode: 'access_code',
-      reference: 'ORDRA-INV-001',
-    });
-
-    expect(paystack.initializeCheckout).toHaveBeenCalledWith(checkoutInput({ currencyCode: 'NGN' }));
+    await expect(service.initializeCheckout(checkoutInput({ currencyCode: 'NGN' })))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(paystack.initializeCheckout).not.toHaveBeenCalled();
     expect(stripe.initializeCheckout).not.toHaveBeenCalled();
   });
 
-  it('routes global currencies to Stripe when enabled', async () => {
+  it('routes USD payments to Stripe when enabled', async () => {
     const paystack = { initializeCheckout: jest.fn() };
     const stripe = {
       initializeCheckout: jest.fn().mockResolvedValue({
@@ -86,7 +72,7 @@ function checkoutInput(overrides: Partial<Parameters<PlatformCheckoutGatewayServ
   return {
     email: 'billing@tenant.test',
     amountMinor: 2500000,
-    currencyCode: 'NGN',
+    currencyCode: 'USD',
     reference: 'ORDRA-INV-001',
     marketCode: 'NG',
     enabledPaymentProviders: [

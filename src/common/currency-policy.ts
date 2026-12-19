@@ -13,9 +13,9 @@ export function assertBaseCurrencyOnlyCurrency(
   const normalizedRequested = normalizeCurrencyCode(requestedCurrencyCode);
   const normalizedBase = normalizeCurrencyCode(baseCurrency);
 
-  if (normalizedRequested !== normalizedBase) {
+  if (normalizedRequested !== 'USD' || normalizedBase !== 'USD') {
     throw new BadRequestException(
-      `This tenant uses ${normalizedBase} as its only transaction currency for now.`,
+      'Ordra supports US dollars (USD) only.',
     );
   }
 

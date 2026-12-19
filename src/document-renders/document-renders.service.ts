@@ -316,7 +316,7 @@ export class DocumentRendersService {
 
     return documentLocalizationSnapshot({
       countryCode: tenant?.countryCode ?? 'NG',
-      baseCurrency: tenant?.baseCurrency ?? 'NGN',
+      baseCurrency: tenant?.baseCurrency ?? 'USD',
       timezone: 'Africa/Lagos',
       locale: 'en-NG',
     });

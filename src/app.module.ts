@@ -1,4 +1,7 @@
+import { AccessRequestsModule } from './access-requests/access-requests.module';
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { RoutePolicyGuard } from './access/route-policy.guard';
 import { ConfigModule } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import { AccessModule } from './access/access.module';
@@ -30,6 +33,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
 import { WorkersModule } from './workers/workers.module';
 
 @Module({
+  providers: [{ provide: APP_GUARD, useClass: RoutePolicyGuard }],
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
@@ -59,6 +63,7 @@ import { WorkersModule } from './workers/workers.module';
       },
     }),
     DatabaseModule,
+    AccessRequestsModule,
     HealthModule,
     AuthModule,
     TenancyModule,

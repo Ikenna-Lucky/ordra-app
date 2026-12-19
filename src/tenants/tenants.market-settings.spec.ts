@@ -28,7 +28,7 @@ describe('tenant market setup', () => {
       },
     ]);
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { isActive: true },
+      where: { isActive: true, defaultCurrency: 'USD' },
       orderBy: { name: 'asc' },
     }));
   });

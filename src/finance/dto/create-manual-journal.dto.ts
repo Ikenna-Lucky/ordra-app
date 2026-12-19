@@ -1,3 +1,4 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -20,13 +21,13 @@ export class CreateManualJournalLineDto {
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   debitMinor?: number;
 
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   creditMinor?: number;
 
   @IsOptional()

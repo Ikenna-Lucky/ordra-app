@@ -476,8 +476,8 @@ run('Location access through the API (PostgreSQL)', () => {
   it('hides out-of-scope IDs before reads or mutations and leaves records unchanged', async () => {
     for (const [path, method, body] of [
       [`/sales/orders/${hiddenOrder}`, 'GET', undefined],
-      [`/sales/orders/${hiddenOrder}/approve`, 'POST', { expectedVersion: 1 }],
-      [`/sales/orders/${hiddenOrder}`, 'PATCH', { dueDate: '2026-12-01', expectedVersion: 1 }],
+      [`/sales/orders/${hiddenOrder}/approve`, 'POST', {}],
+      [`/sales/orders/${hiddenOrder}`, 'PATCH', { dueDate: '2026-12-01' }],
       [`/sales/invoices/${hiddenInvoice}/post`, 'POST', {}],
       [`/sales/returns/${hiddenReturn}`, 'GET', undefined],
       [`/sales/credit-notes/${hiddenCredit}`, 'GET', undefined],
@@ -485,7 +485,7 @@ run('Location access through the API (PostgreSQL)', () => {
       [`/purchasing/orders/${hiddenPurchase}`, 'GET', undefined],
       [`/purchasing/supplier-bills/${hiddenBill}`, 'GET', undefined],
       [`/purchasing/payments/${hiddenSupplierPayment}`, 'GET', undefined],
-      [`/purchasing/orders/${hiddenPurchase}/approve`, 'POST', { expectedVersion: 1 }],
+      [`/purchasing/orders/${hiddenPurchase}/approve`, 'POST', {}],
       [`/inventory/transfers/${hiddenTransfer}/dispatch`, 'POST', {}],
       [`/inventory/counts/${hiddenCount}/post`, 'POST', {}],
       [`/inventory/counts/${hiddenCount}/lines/${hiddenCountLine}`, 'PATCH', { physicalQty: 0 }],
@@ -556,7 +556,7 @@ run('Location access through the API (PostgreSQL)', () => {
   });
 
   it.each(['sales', 'purchasing'])(
-    'requires the reviewed version for %s order commands',
+    'edits, submits and approves %s orders without revision numbers',
     async (kind) => {
       const created = await request('/' + kind + '/orders', 'POST', {
         [kind === 'sales' ? 'customerId' : 'supplierId']: customerId,
@@ -571,32 +571,19 @@ run('Location access through the API (PostgreSQL)', () => {
         ],
       });
       expect(created.status).toBe(201);
-      const order = created.body as { id: string; version: number };
+      const order = created.body as { id: string };
       const path = '/' + kind + '/orders/' + order.id;
-      for (const command of ['', '/submit', '/cancel', '/approve', '/reject', '/return']) {
-        for (const expectedVersion of [undefined, null, 0, -1, 1.5, '1', 2147483647]) {
-          expect(
-            await request(path + command, command ? 'POST' : 'PATCH', { expectedVersion }),
-          ).toMatchObject({ status: 400 });
-        }
-      }
-      expect(await request(path, 'PATCH', { expectedVersion: order.version })).toMatchObject({
+      expect(await request(path, 'PATCH', { note: 'Updated draft' })).toMatchObject({
         status: 200,
-        body: { version: order.version + 1 },
       });
-      for (const command of ['', '/submit', '/cancel', '/approve', '/reject', '/return']) {
-        expect(
-          await request(path + command, command ? 'POST' : 'PATCH', {
-            expectedVersion: order.version,
-          }),
-        ).toMatchObject({ status: 409 });
-      }
-      expect(
-        await request(path + '/submit', 'POST', { expectedVersion: order.version + 1 }),
-      ).toMatchObject({ status: 201, body: { version: order.version + 2 } });
-      expect(
-        await request(path + '/approve', 'POST', { expectedVersion: order.version + 2 }),
-      ).toMatchObject({ status: 201, body: { version: order.version + 3, status: 'APPROVED' } });
+      expect(await request(path + '/submit', 'POST', {})).toMatchObject({
+        status: 201,
+        body: { status: 'AWAITING_APPROVAL' },
+      });
+      expect(await request(path + '/approve', 'POST', {})).toMatchObject({
+        status: 201,
+        body: { status: 'APPROVED' },
+      });
     },
   );
 
@@ -608,17 +595,11 @@ run('Location access through the API (PostgreSQL)', () => {
       lines: [{ productId, orderedQty: 1, unitPriceMinor: 100 }],
     });
     expect(created.status).toBe(201);
-    const order = created.body as { id: string; version: number };
-    expect(
-      await request(`/sales/orders/${order.id}/submit`, 'POST', { expectedVersion: order.version }),
-    ).toMatchObject({
+    const order = created.body as { id: string };
+    expect(await request(`/sales/orders/${order.id}/submit`, 'POST', {})).toMatchObject({
       status: 201,
     });
-    expect(
-      await request(`/sales/orders/${order.id}/approve`, 'POST', {
-        expectedVersion: order.version + 1,
-      }),
-    ).toMatchObject({
+    expect(await request(`/sales/orders/${order.id}/approve`, 'POST', {})).toMatchObject({
       status: 201,
     });
     expect(await request(`/sales/orders/${order.id}/reserve`, 'POST', {})).toMatchObject({
@@ -914,4 +895,73 @@ run('Location access through the API (PostgreSQL)', () => {
       });
     }
   });
+  it.each(['sales', 'purchasing'])(
+    'refuses non-USD %s orders without persisting documents',
+    async (kind) => {
+      const before =
+        kind === 'sales'
+          ? await prisma.salesOrder.count({ where: { tenantId } })
+          : await prisma.purchaseOrder.count({ where: { tenantId } });
+      const body = {
+        [kind === 'sales' ? 'customerId' : 'supplierId']: customerId,
+        branchId: branchA,
+        warehouseId: warehouseA,
+        currencyCode: 'NGN',
+        lines: [
+          {
+            productId,
+            orderedQty: 1,
+            [kind === 'sales' ? 'unitPriceMinor' : 'unitCostMinor']: 100,
+          },
+        ],
+      };
+      expect(await request('/' + kind + '/orders', 'POST', body)).toMatchObject({
+        status: 400,
+        body: { message: 'Ordra supports US dollars (USD) only.' },
+      });
+      expect(
+        kind === 'sales'
+          ? await prisma.salesOrder.count({ where: { tenantId } })
+          : await prisma.purchaseOrder.count({ where: { tenantId } }),
+      ).toBe(before);
+    },
+  );
+  it.each(['sales', 'purchasing'])(
+    'rejects %s money outside storage limits through the API',
+    async (kind) => {
+      const before =
+        kind === 'sales'
+          ? await prisma.salesOrder.count({ where: { tenantId } })
+          : await prisma.purchaseOrder.count({ where: { tenantId } });
+      const body = {
+        [kind === 'sales' ? 'customerId' : 'supplierId']: customerId,
+        branchId: branchA,
+        warehouseId: warehouseA,
+        lines: [
+          {
+            productId,
+            orderedQty: 1,
+            [kind === 'sales' ? 'unitPriceMinor' : 'unitCostMinor']: 2147483648,
+          },
+        ],
+      };
+      expect(await request('/' + kind + '/orders', 'POST', body)).toMatchObject({
+        status: 400,
+        body: { code: 'VALIDATION_ERROR' },
+      });
+      body.lines = [
+        {
+          productId,
+          orderedQty: 2,
+          [kind === 'sales' ? 'unitPriceMinor' : 'unitCostMinor']: 2147483647,
+        },
+      ];
+      expect(await request('/' + kind + '/orders', 'POST', body)).toMatchObject({ status: 400 });
+      expect(
+        kind === 'sales'
+          ? await prisma.salesOrder.count({ where: { tenantId } })
+          : await prisma.purchaseOrder.count({ where: { tenantId } }),
+      ).toBe(before);
+    },
+  );
 });

@@ -1,3 +1,5 @@
+import { assertBaseCurrencyOnlyCurrency } from './currency-policy';
+
 type PlanPriceSource = {
   priceMinor: number | null;
   currencyCode: string;
@@ -21,6 +23,7 @@ type TenantMarketSource = {
 };
 
 export function effectivePlanPrice(plan: PlanPriceSource, tenantMarket: TenantMarketSource) {
+  assertBaseCurrencyOnlyCurrency(tenantMarket.baseCurrency, 'USD');
   const marketPrice =
     plan.marketPrices?.find(
       (price) =>
@@ -34,6 +37,7 @@ export function effectivePlanPrice(plan: PlanPriceSource, tenantMarket: TenantMa
     null;
 
   if (marketPrice) {
+    assertBaseCurrencyOnlyCurrency(marketPrice.currencyCode, tenantMarket.baseCurrency);
     return {
       priceMinor: marketPrice.priceMinor,
       currencyCode: marketPrice.currencyCode,
@@ -42,6 +46,7 @@ export function effectivePlanPrice(plan: PlanPriceSource, tenantMarket: TenantMa
     };
   }
 
+  assertBaseCurrencyOnlyCurrency(plan.currencyCode, tenantMarket.baseCurrency);
   return {
     priceMinor: plan.priceMinor ?? 0,
     currencyCode: plan.currencyCode,

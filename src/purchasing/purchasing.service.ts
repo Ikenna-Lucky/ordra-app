@@ -1,5 +1,11 @@
-import { OrderVersionDto } from '../common/dto/order-version.dto';
-import { assertOrderVersion, orderChanged } from '../common/order-version';
+import {
+  allocateMinorAmount,
+  assertMoneyMinor,
+  assertStoredQuantity,
+  convertStoredQuantity,
+  documentTotals,
+  lineAmountMinor,
+} from '../common/money';
 import {
   branchWhere,
   purchaseOrderLineWhere,
@@ -463,6 +469,7 @@ export class PurchasingService {
     billId: string,
     dto: RecordSupplierPaymentDto,
   ) {
+    assertMoneyMinor(dto.amountMinor, 'Payment amount');
     const paymentDate = dto.paymentDate ? new Date(dto.paymentDate) : new Date();
 
     return postingTransaction(
@@ -637,8 +644,6 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (order.status !== PurchaseOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft purchase orders can be updated.');
       }
@@ -659,18 +664,6 @@ export class PurchasingService {
         taxTotalMinor: order.taxTotalMinor,
         grandTotalMinor: order.grandTotalMinor,
       };
-
-      const claimed = await tx.purchaseOrder.updateMany({
-        where: {
-          AND: purchaseOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       if (dto.lines) {
         const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
@@ -708,14 +701,13 @@ export class PurchasingService {
 
       await this.recordOrderAudit(tx, context, order.id, 'PURCHASE_ORDER_UPDATED', {
         reference: updatedOrder.reference,
-        version: updatedOrder.version,
       });
 
       return updatedOrder;
     });
   }
 
-  async submitOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
+  async submitOrder(context: TenantContext, orderId: string) {
     return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -726,8 +718,6 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (order.status !== PurchaseOrderStatus.DRAFT) {
         throw new BadRequestException('Only draft purchase orders can be submitted.');
       }
@@ -735,18 +725,6 @@ export class PurchasingService {
       if (order.lines.length === 0) {
         throw new BadRequestException('Purchase order must have at least one line.');
       }
-
-      const claimed = await tx.purchaseOrder.updateMany({
-        where: {
-          AND: purchaseOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const updatedOrder = await tx.purchaseOrder.update({
         where: { AND: purchaseOrderWhere(context), id: order.id },
@@ -765,7 +743,7 @@ export class PurchasingService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string, dto: OrderVersionDto) {
+  async cancelOrder(context: TenantContext, orderId: string) {
     return postingTransaction(this.prisma, context, async (tx) => {
       const order = await tx.purchaseOrder.findFirst({
         where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
@@ -775,8 +753,6 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (
         order.status !== PurchaseOrderStatus.DRAFT &&
         order.status !== PurchaseOrderStatus.AWAITING_APPROVAL
@@ -785,18 +761,6 @@ export class PurchasingService {
           'Only draft or awaiting-approval purchase orders can be cancelled.',
         );
       }
-
-      const claimed = await tx.purchaseOrder.updateMany({
-        where: {
-          AND: purchaseOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const updatedOrder = await tx.purchaseOrder.update({
         where: { AND: purchaseOrderWhere(context), id: order.id },
@@ -998,7 +962,6 @@ export class PurchasingService {
             status: allLinesReceived
               ? PurchaseOrderStatus.RECEIVED
               : PurchaseOrderStatus.PARTIALLY_RECEIVED,
-            version: { increment: 1 },
           },
           include: this.orderInclude(),
         });
@@ -1070,7 +1033,14 @@ export class PurchasingService {
           : this.addDays(billDate, receipt.purchaseOrder.supplier.paymentTermsDays);
         this.assertBillDateOrder(billDate, dueDate);
 
+        // Separate receipts share the purchase order's rounding remainder.
+        await tx.$queryRaw`SELECT "id" FROM "PurchaseOrder"
+          WHERE "tenantId" = ${context.tenantId} AND "id" = ${receipt.purchaseOrderId} FOR UPDATE`;
         const lineDrafts: SupplierBillLineDraft[] = [];
+        const allocations = new Map<
+          string,
+          { quantity: Prisma.Decimal; subtotalMinor: number; taxMinor: number }
+        >();
 
         for (const receiptLine of receipt.lines) {
           const billQty = receiptLine.quantity.minus(receiptLine.billedQty);
@@ -1085,16 +1055,37 @@ export class PurchasingService {
             );
           }
 
-          const lineSubtotalMinor = this.prorateMinorAmount(
+          let allocated = allocations.get(orderLine.id);
+          if (!allocated) {
+            const previous = await tx.supplierBillLine.aggregate({
+              where: { tenantId: context.tenantId, purchaseOrderLineId: orderLine.id },
+              _sum: { quantity: true, lineSubtotalMinor: true, taxTotalMinor: true },
+            });
+            allocated = {
+              quantity: previous._sum.quantity ?? new Prisma.Decimal(0),
+              subtotalMinor: previous._sum.lineSubtotalMinor ?? 0,
+              taxMinor: previous._sum.taxTotalMinor ?? 0,
+            };
+          }
+          const lineSubtotalMinor = allocateMinorAmount(
             orderLine.lineSubtotalMinor,
             billQty,
             orderLine.baseQty,
+            allocated.quantity,
+            allocated.subtotalMinor,
           );
-          const taxTotalMinor = this.prorateMinorAmount(
+          const taxTotalMinor = allocateMinorAmount(
             orderLine.taxTotalMinor,
             billQty,
             orderLine.baseQty,
+            allocated.quantity,
+            allocated.taxMinor,
           );
+          allocations.set(orderLine.id, {
+            quantity: allocated.quantity.plus(billQty),
+            subtotalMinor: allocated.subtotalMinor + lineSubtotalMinor,
+            taxMinor: allocated.taxMinor + taxTotalMinor,
+          });
 
           lineDrafts.push({
             tenantId: context.tenantId,
@@ -1182,8 +1173,6 @@ export class PurchasingService {
         throw new NotFoundException('Purchase order not found for this tenant.');
       }
 
-      assertOrderVersion(order.version, dto.expectedVersion);
-
       if (
         order.status !== PurchaseOrderStatus.AWAITING_APPROVAL ||
         order.approvalStatus !== PurchaseOrderApprovalStatus.PENDING
@@ -1192,18 +1181,6 @@ export class PurchasingService {
           'Only pending purchase orders can receive approval decisions.',
         );
       }
-
-      const claimed = await tx.purchaseOrder.updateMany({
-        where: {
-          AND: purchaseOrderWhere(context),
-          id: order.id,
-          version: dto.expectedVersion,
-          status: order.status,
-          approvalStatus: order.approvalStatus,
-        },
-        data: { version: { increment: 1 } },
-      });
-      if (claimed.count !== 1) throw orderChanged();
 
       const nextState = this.nextApprovalState(decision);
 
@@ -1287,7 +1264,7 @@ export class PurchasingService {
         await this.assertTaxCode(context, line.taxCodeId, tx);
       }
 
-      const orderedQty = new Prisma.Decimal(line.orderedQty);
+      const orderedQty = assertStoredQuantity(line.orderedQty);
       const baseQty = await this.toBaseQuantity(
         context,
         product.id,
@@ -1296,7 +1273,7 @@ export class PurchasingService {
         orderedQty,
         tx,
       );
-      const lineSubtotalMinor = Math.round(line.unitCostMinor * Number(orderedQty));
+      const lineSubtotalMinor = lineAmountMinor(line.unitCostMinor, orderedQty);
 
       drafts.push({
         tenantId: context.tenantId,
@@ -1319,14 +1296,7 @@ export class PurchasingService {
   private calculateTotals(
     lines: Array<{ lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number }>,
   ) {
-    return lines.reduce(
-      (totals, line) => ({
-        subtotalMinor: totals.subtotalMinor + line.lineSubtotalMinor,
-        taxTotalMinor: totals.taxTotalMinor + line.taxTotalMinor,
-        grandTotalMinor: totals.grandTotalMinor + line.lineTotalMinor,
-      }),
-      { subtotalMinor: 0, taxTotalMinor: 0, grandTotalMinor: 0 },
-    );
+    return documentTotals(lines);
   }
 
   private orderInclude() {
@@ -1518,7 +1488,7 @@ export class PurchasingService {
       throw new BadRequestException('No product unit conversion exists to the base unit.');
     }
 
-    return quantity.mul(conversion.factor);
+    return convertStoredQuantity(quantity, conversion.factor);
   }
 
   private async assertSupplier(
@@ -1603,7 +1573,7 @@ export class PurchasingService {
       select: { baseCurrency: true },
     });
 
-    return tenant?.baseCurrency ?? 'NGN';
+    return tenant?.baseCurrency ?? 'USD';
   }
 
   private async tenantTransactionCurrency(
@@ -1613,17 +1583,7 @@ export class PurchasingService {
   ) {
     const baseCurrency = await this.tenantBaseCurrency(context, tx);
 
-    return requestedCurrencyCode
-      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
-      : baseCurrency;
-  }
-
-  private prorateMinorAmount(
-    amountMinor: number,
-    quantity: Prisma.Decimal,
-    totalQuantity: Prisma.Decimal,
-  ) {
-    return Math.round(amountMinor * quantity.div(totalQuantity).toNumber());
+    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode ?? baseCurrency, baseCurrency);
   }
 
   private addDays(date: Date, days: number) {

@@ -1,3 +1,4 @@
+import { assertMoneyMinor } from '../common/money';
 import {
   countLineWhere,
   transferWhere,
@@ -1022,6 +1023,9 @@ export class InventoryService {
   }
 
   async postAdjustment(context: TenantContext, dto: PostStockAdjustmentDto) {
+    if (dto.costDeltaMinor !== undefined) {
+      assertMoneyMinor(dto.costDeltaMinor, 'Stock cost delta', true);
+    }
     if (dto.quantityDelta === 0) {
       throw new BadRequestException('quantityDelta cannot be zero.');
     }

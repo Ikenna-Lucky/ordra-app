@@ -1,3 +1,4 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { StockMovementType } from '@prisma/client';
 import {
   IsEnum,
@@ -29,8 +30,8 @@ export class PostStockAdjustmentDto {
 
   @IsOptional()
   @IsInt()
-  @Min(-999999999999)
-  @Max(999999999999)
+  @Min(-MAX_MONEY_MINOR)
+  @Max(MAX_MONEY_MINOR)
   costDeltaMinor?: number;
 
   @IsOptional()

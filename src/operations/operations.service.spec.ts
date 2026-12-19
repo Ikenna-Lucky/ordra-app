@@ -598,7 +598,7 @@ describe('OperationsService', () => {
     expect(checkoutGateway.initializeCheckout).toHaveBeenCalledWith({
       email: 'billing@tenant.test',
       amountMinor: 2500000,
-      currencyCode: 'NGN',
+      currencyCode: 'USD',
       reference: 'ORDRA-INV-001',
       marketCode: 'NG',
       enabledPaymentProviders: [PlatformPaymentProvider.PAYSTACK, PlatformPaymentProvider.STRIPE],
@@ -632,10 +632,30 @@ describe('OperationsService', () => {
           provider: PlatformPaymentProvider.PAYSTACK,
           reference: 'ORDRA-INV-001',
           amountMinor: 2500000,
-          currencyCode: 'NGN',
+          currencyCode: 'USD',
         },
       },
     });
+  });
+
+  it('refuses a cached payment link for an old non-USD invoice', async () => {
+    const prisma = {
+      platformSubscriptionInvoice: {
+        findFirst: jest.fn().mockResolvedValue(platformInvoiceFixture({
+          currencyCode: 'NGN',
+          paymentProvider: PlatformPaymentProvider.PAYSTACK,
+          providerAccessCode: 'old-access-code',
+          paymentCheckoutUrl: 'https://checkout.paystack.com/old-link',
+        })),
+      },
+    };
+    const checkoutGateway = { initializeCheckout: jest.fn() };
+    const service = new OperationsService(prisma as never, checkoutGateway as never);
+    await expect(service.initializePlatformInvoicePayment(
+      { tenantId: 'tenant_1', userId: 'user_1', membershipId: 'membership_1' },
+      'platform_invoice_1',
+    )).rejects.toThrow('Ordra supports US dollars (USD) only.');
+    expect(checkoutGateway.initializeCheckout).not.toHaveBeenCalled();
   });
 
   it('reuses an existing Paystack payment link for the tenant invoice', async () => {
@@ -712,7 +732,7 @@ describe('OperationsService', () => {
         status: 'success',
         reference: 'ORDRA-INV-001',
         amountMinor: 2500000,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         paidAt: new Date('2026-10-07T12:00:00.000Z'),
         gatewayResponse: 'Successful',
       }),
@@ -762,7 +782,7 @@ describe('OperationsService', () => {
           provider: PlatformPaymentProvider.PAYSTACK,
           reference: 'ORDRA-INV-001',
           amountMinor: 2500000,
-          currencyCode: 'NGN',
+          currencyCode: 'USD',
           gatewayResponse: 'Successful',
         },
       },
@@ -777,7 +797,7 @@ describe('OperationsService', () => {
           provider: PlatformPaymentProvider.PAYSTACK,
           reference: 'ORDRA-INV-001',
           amountMinor: 2500000,
-          currencyCode: 'NGN',
+          currencyCode: 'USD',
           gatewayResponse: 'Successful',
         },
       },
@@ -800,7 +820,7 @@ describe('OperationsService', () => {
         status: 'abandoned',
         reference: 'ORDRA-INV-001',
         amountMinor: 2500000,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         paidAt: null,
         gatewayResponse: 'Abandoned',
       }),
@@ -851,7 +871,7 @@ describe('OperationsService', () => {
         status: 'success',
         reference: 'ORDRA-INV-001',
         amountMinor: 100,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         paidAt: new Date('2026-10-07T12:00:00.000Z'),
       }),
     };
@@ -886,7 +906,7 @@ function platformInvoiceFixture(overrides: Record<string, unknown> = {}) {
     tenantId: 'tenant_1',
     reference: 'ORDRA-INV-001',
     amountMinor: 2500000,
-    currencyCode: 'NGN',
+    currencyCode: 'USD',
     status: PlatformInvoiceStatus.ISSUED,
     paymentProvider: null,
     providerReference: null,

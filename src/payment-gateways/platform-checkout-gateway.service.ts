@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PlatformPaymentProvider } from '@prisma/client';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PaystackCheckoutService } from './paystack-checkout.service';
 import {
   InitializePlatformCheckoutInput,
@@ -75,6 +76,7 @@ export class PlatformCheckoutGatewayService {
   }
 
   resolveProvider(input: Pick<InitializePlatformCheckoutInput, 'currencyCode' | 'enabledPaymentProviders'>) {
+    assertBaseCurrencyOnlyCurrency(input.currencyCode, 'USD');
     const configuredProvider = this.configuredProvider();
     const enabledProviders = this.enabledProviders(input.enabledPaymentProviders);
 
@@ -87,10 +89,10 @@ export class PlatformCheckoutGatewayService {
     }
 
     if (enabledProviders.size > 0) {
-      return this.preferredProvider(input.currencyCode, enabledProviders);
+      return this.preferredProvider(enabledProviders);
     }
 
-    return this.preferredProvider(input.currencyCode, new Set(Object.values(PlatformPaymentProvider)));
+    return this.preferredProvider(new Set(Object.values(PlatformPaymentProvider)));
   }
 
   private configuredProvider() {
@@ -115,13 +117,7 @@ export class PlatformCheckoutGatewayService {
     throw new UnauthorizedException('Payment provider is not supported.');
   }
 
-  private preferredProvider(currencyCode: string, enabledProviders: Set<PlatformPaymentProvider>) {
-    const currency = currencyCode.trim().toUpperCase();
-
-    if (currency === 'NGN' && enabledProviders.has(PlatformPaymentProvider.PAYSTACK)) {
-      return PlatformPaymentProvider.PAYSTACK;
-    }
-
+  private preferredProvider(enabledProviders: Set<PlatformPaymentProvider>) {
     if (enabledProviders.has(PlatformPaymentProvider.STRIPE)) {
       return PlatformPaymentProvider.STRIPE;
     }

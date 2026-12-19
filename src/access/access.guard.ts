@@ -49,7 +49,7 @@ export class AccessGuard implements CanActivate {
     );
 
     if (!requiredPermission) {
-      return true;
+      throw new ForbiddenException('Access policy is not configured for this operation.');
     }
 
     const request = context.switchToHttp().getRequest<Request>() as AuthenticatedRequest;

@@ -1,7 +1,9 @@
+import { EndpointPolicy } from '../access/route-policy.guard';
 import { Controller, Get } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 
 @Controller('health')
+@EndpointPolicy('public')
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 

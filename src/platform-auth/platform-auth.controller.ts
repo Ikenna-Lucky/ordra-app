@@ -1,3 +1,4 @@
+import { EndpointPolicy } from '../access/route-policy.guard';
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { PlatformLoginDto } from './dto/platform-login.dto';
 import { LoginThrottleGuard } from '../auth/login-throttle.guard';
@@ -9,6 +10,7 @@ import { PlatformAuthenticatedRequest } from './platform-auth.types';
 export class PlatformAuthController {
   constructor(private readonly platformAuth: PlatformAuthService) {}
 
+  @EndpointPolicy('public')
   @Post('login')
   @UseGuards(LoginThrottleGuard)
   login(@Body() dto: PlatformLoginDto) {

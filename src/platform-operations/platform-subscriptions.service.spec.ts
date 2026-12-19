@@ -35,7 +35,7 @@ describe('PlatformSubscriptionsService', () => {
       name: 'Growth',
       status: PlatformPlanStatus.ACTIVE,
       priceMinor: 3500000,
-      currencyCode: 'NGN',
+      currencyCode: 'USD',
       marketPrices: [],
     };
     const updatedSubscription = subscriptionFixture({
@@ -242,7 +242,7 @@ describe('PlatformSubscriptionsService', () => {
         name: 'Starter',
         status: PlatformPlanStatus.ACTIVE,
         priceMinor: 1500000,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         marketPrices: [
           {
             priceMinor: 2900,
@@ -327,7 +327,7 @@ describe('PlatformSubscriptionsService', () => {
       id: 'platform_invoice_existing',
       reference: 'ORDRA-SUB-20261001-20261101',
       amountMinor: 1500000,
-      currencyCode: 'NGN',
+      currencyCode: 'USD',
     };
     const tx = {
       platformSubscriptionInvoice: {
@@ -406,7 +406,7 @@ function subscriptionFixture(overrides: Partial<SubscriptionFixture> = {}): Subs
       name: 'Acme Stores',
       slug: 'acme',
       status: TenantStatus.ACTIVE,
-      baseCurrency: 'NGN',
+      baseCurrency: 'USD',
       marketProfile: { code: 'NG', name: 'Nigeria' },
       marketSettings: null,
     },
@@ -416,7 +416,7 @@ function subscriptionFixture(overrides: Partial<SubscriptionFixture> = {}): Subs
       name: 'Starter',
       status: PlatformPlanStatus.ACTIVE,
       priceMinor: 1500000,
-      currencyCode: 'NGN',
+      currencyCode: 'USD',
       marketPrices: [],
     },
     ...overrides,

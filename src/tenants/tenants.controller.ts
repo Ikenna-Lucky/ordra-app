@@ -1,3 +1,4 @@
+import { EndpointPolicy } from '../access/route-policy.guard';
 import {
   Body,
   Controller,
@@ -33,6 +34,7 @@ export class TenantsController {
     private readonly config: ConfigService,
   ) {}
 
+  @EndpointPolicy('provisioning-token')
   @Post('provision')
   provisionTenant(
     @Body() dto: ProvisionTenantDto,
@@ -47,7 +49,7 @@ export class TenantsController {
       if (!timingSafeEqual(suppliedHash, expectedHash)) {
         throw new UnauthorizedException('Workspace provisioning is unavailable.');
       }
-    } else if (this.config.get<string>('NODE_ENV') === 'production') {
+    } else {
       throw new UnauthorizedException('Workspace provisioning is unavailable.');
     }
     return this.tenants.provisionTenant(dto);

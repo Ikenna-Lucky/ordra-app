@@ -16,6 +16,20 @@ const appConfigSchema = z
         'TRUSTED_PROXY_IPS must contain exact proxy IP addresses separated by commas.',
       ),
     TENANT_PROVISIONING_TOKEN: z.string().min(32).optional(),
+    ONBOARDING_EMAIL_PROVIDER: z.enum(['disabled', 'gmail']).default('disabled'),
+    PUBLIC_APP_URL: z
+      .string()
+      .url()
+      .default('http://localhost:3000')
+      .refine((value) => {
+        const url = new URL(value);
+        return ['http:', 'https:'].includes(url.protocol) && url.origin === value;
+      }, 'Use an exact app origin without a path or trailing slash.'),
+    ACCESS_REQUEST_REVIEW_EMAIL: z.string().email().optional(),
+    GMAIL_SENDER_EMAIL: z.string().email().optional(),
+    GMAIL_CLIENT_ID: z.string().min(1).optional(),
+    GMAIL_CLIENT_SECRET: z.string().min(1).optional(),
+    GMAIL_REFRESH_TOKEN: z.string().min(1).optional(),
     STORAGE_PROVIDER: z.enum(['placeholder', 's3_compatible']).default('placeholder'),
     STORAGE_S3_ENDPOINT: z.string().url().optional(),
     STORAGE_S3_REGION: z.string().min(1).optional(),
@@ -37,6 +51,28 @@ const appConfigSchema = z
       .default('info'),
   })
   .superRefine((config, context) => {
+    if (config.ONBOARDING_EMAIL_PROVIDER === 'gmail') {
+      for (const key of [
+        'GMAIL_SENDER_EMAIL',
+        'GMAIL_CLIENT_ID',
+        'GMAIL_CLIENT_SECRET',
+        'GMAIL_REFRESH_TOKEN',
+        'ACCESS_REQUEST_REVIEW_EMAIL',
+      ] as const) {
+        if (!config[key])
+          context.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `${key} is required for Gmail delivery.`,
+          });
+      }
+    }
+    if (config.NODE_ENV === 'production' && !config.PUBLIC_APP_URL.startsWith('https://'))
+      context.addIssue({
+        code: 'custom',
+        path: ['PUBLIC_APP_URL'],
+        message: 'Use HTTPS for production invitations.',
+      });
     if (config.NODE_ENV === 'production') {
       if (!config.CORS_ALLOWED_ORIGINS?.trim()) {
         context.addIssue({

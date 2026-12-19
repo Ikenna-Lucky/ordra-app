@@ -43,7 +43,13 @@ export class TenantsService {
     private readonly passwords: PasswordService,
   ) {}
 
-  async provisionTenant(dto: ProvisionTenantDto) {
+  async provisionTenant(
+    dto: ProvisionTenantDto,
+    afterProvision?: (
+      tx: Prisma.TransactionClient,
+      result: { tenantId: string; userId: string },
+    ) => Promise<void>,
+  ) {
     const adminEmail = dto.adminEmail.toLowerCase();
     if (await this.prisma.user.findUnique({ where: { email: adminEmail }, select: { id: true } })) {
       throw new ConflictException('This administrator email already belongs to an account.');
@@ -194,6 +200,7 @@ export class TenantsService {
         },
       });
 
+      if (afterProvision) await afterProvision(tx, { tenantId: tenant.id, userId: admin.id });
       return { tenant, branch, warehouse, admin, adminRole, membership, subscription };
     });
 
@@ -332,7 +339,7 @@ export class TenantsService {
 
   async listMarketProfiles() {
     const profiles = await this.prisma.marketProfile.findMany({
-      where: { isActive: true },
+      where: { isActive: true, defaultCurrency: 'USD' },
       orderBy: { name: 'asc' },
       select: {
         code: true,
@@ -617,7 +624,7 @@ export class TenantsService {
   }
 
   private async resolveMarketProfile(tx: Prisma.TransactionClient, dto: ProvisionTenantDto) {
-    const marketCode = (dto.marketCode ?? dto.countryCode ?? 'NG').toUpperCase();
+    const marketCode = (dto.marketCode ?? dto.countryCode ?? 'US').toUpperCase();
     const marketProfile = await this.resolveMarketProfileByCode(tx, marketCode);
     const supportedCurrencies = this.normalizedCurrencyCodes(
       this.jsonStringArray(marketProfile.supportedCurrenciesJson),
@@ -657,6 +664,8 @@ export class TenantsService {
     if (!marketProfile || !marketProfile.isActive) {
       throw new NotFoundException('Active market profile not found.');
     }
+
+    assertBaseCurrencyOnlyCurrency(marketProfile.defaultCurrency, 'USD');
 
     return marketProfile;
   }

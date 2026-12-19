@@ -21,10 +21,18 @@ const DEMO_EFFECTIVE_FROM = new Date('2026-10-01T00:00:00.000Z');
 
 async function main() {
   await prisma.$transaction(async (tx) => {
+    const existing = await tx.tenant.findUnique({
+      where: { slug: DEMO_TENANT_SLUG },
+      select: { baseCurrency: true },
+    });
+    if (existing && existing.baseCurrency !== 'USD')
+      throw new Error(
+        'The USD demo workspace already uses another currency. Its records must not be relabelled.',
+      );
     await seedMarketProfiles(tx);
 
-    const nigeriaMarket = await tx.marketProfile.findUniqueOrThrow({
-      where: { code: 'NG' },
+    const usMarket = await tx.marketProfile.findUniqueOrThrow({
+      where: { code: 'US' },
     });
 
     for (const permission of ORDRA_PERMISSIONS) {
@@ -45,7 +53,7 @@ async function main() {
         name: 'Local Demo',
         status: PlatformPlanStatus.ACTIVE,
         priceMinor: 0,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         limitsJson: {
           users: 10,
           branches: 3,
@@ -58,7 +66,7 @@ async function main() {
         name: 'Local Demo',
         status: PlatformPlanStatus.ACTIVE,
         priceMinor: 0,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         limitsJson: {
           users: 10,
           branches: 3,
@@ -72,19 +80,19 @@ async function main() {
       where: {
         platformPlanId_marketProfileId: {
           platformPlanId: plan.id,
-          marketProfileId: nigeriaMarket.id,
+          marketProfileId: usMarket.id,
         },
       },
       update: {
         priceMinor: 0,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         isActive: true,
       },
       create: {
         platformPlanId: plan.id,
-        marketProfileId: nigeriaMarket.id,
+        marketProfileId: usMarket.id,
         priceMinor: 0,
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         isActive: true,
       },
     });
@@ -93,43 +101,43 @@ async function main() {
       where: { slug: DEMO_TENANT_SLUG },
       update: {
         name: 'Ordra Demo Stores',
-        marketProfileId: nigeriaMarket.id,
-        countryCode: 'NG',
-        baseCurrency: 'NGN',
+        marketProfileId: usMarket.id,
+        countryCode: 'US',
+        baseCurrency: 'USD',
       },
       create: {
         name: 'Ordra Demo Stores',
         slug: DEMO_TENANT_SLUG,
-        marketProfileId: nigeriaMarket.id,
-        countryCode: 'NG',
-        baseCurrency: 'NGN',
+        marketProfileId: usMarket.id,
+        countryCode: 'US',
+        baseCurrency: 'USD',
       },
     });
 
     await tx.tenantMarketSettings.upsert({
       where: { tenantId: tenant.id },
       update: {
-        marketProfileId: nigeriaMarket.id,
-        countryCode: 'NG',
-        baseCurrency: 'NGN',
-        timezone: nigeriaMarket.defaultTimezone,
-        locale: nigeriaMarket.defaultLocale,
-        taxLabel: nigeriaMarket.taxLabel,
-        supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
+        marketProfileId: usMarket.id,
+        countryCode: 'US',
+        baseCurrency: 'USD',
+        timezone: usMarket.defaultTimezone,
+        locale: usMarket.defaultLocale,
+        taxLabel: usMarket.taxLabel,
+        supportedCurrenciesJson: ['USD'],
+        enabledPaymentProvidersJson: usMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: usMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
       create: {
         tenantId: tenant.id,
-        marketProfileId: nigeriaMarket.id,
-        countryCode: 'NG',
-        baseCurrency: 'NGN',
-        timezone: nigeriaMarket.defaultTimezone,
-        locale: nigeriaMarket.defaultLocale,
-        taxLabel: nigeriaMarket.taxLabel,
-        supportedCurrenciesJson: ['NGN'],
-        enabledPaymentProvidersJson: nigeriaMarket.paymentProvidersJson as Prisma.InputJsonValue,
-        invoiceComplianceJson: nigeriaMarket.invoiceComplianceJson as Prisma.InputJsonValue,
+        marketProfileId: usMarket.id,
+        countryCode: 'US',
+        baseCurrency: 'USD',
+        timezone: usMarket.defaultTimezone,
+        locale: usMarket.defaultLocale,
+        taxLabel: usMarket.taxLabel,
+        supportedCurrenciesJson: ['USD'],
+        enabledPaymentProvidersJson: usMarket.paymentProvidersJson as Prisma.InputJsonValue,
+        invoiceComplianceJson: usMarket.invoiceComplianceJson as Prisma.InputJsonValue,
       },
     });
 
@@ -295,7 +303,7 @@ async function main() {
             baseUnitId: unitEach.id,
             productType: ProductType.STOCKED,
             sellingPriceMinor: product.price,
-            currencyCode: 'NGN',
+            currencyCode: 'USD',
             reorderLevel: product.reorderLevel,
             isActive: true,
           },
@@ -307,7 +315,7 @@ async function main() {
             baseUnitId: unitEach.id,
             productType: ProductType.STOCKED,
             sellingPriceMinor: product.price,
-            currencyCode: 'NGN',
+            currencyCode: 'USD',
             reorderLevel: product.reorderLevel,
           },
         }),
@@ -358,7 +366,7 @@ async function main() {
       where: { tenantId_code: { tenantId: tenant.id, code: 'RETAIL' } },
       update: {
         name: 'Retail Price List',
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         isDefault: true,
         isActive: true,
       },
@@ -366,7 +374,7 @@ async function main() {
         tenantId: tenant.id,
         code: 'RETAIL',
         name: 'Retail Price List',
-        currencyCode: 'NGN',
+        currencyCode: 'USD',
         isDefault: true,
       },
     });

@@ -301,3 +301,36 @@ retry retrieves the saved result without posting again. All API instances must
 run this version for that guarantee. Older unresolved receipts and failures before
 the transaction remain blocked under the recovery runbook. No additional schema
 migration is required for atomic receipt completion.
+
+### Financial amounts
+
+Money inputs and calculated document totals must fit the current PostgreSQL
+integer columns: at most 2,147,483,647 minor units (USD $21,474,836.47). Signed
+statement balances and stock cost deltas use the symmetric negative bound.
+Out-of-range amounts return validation errors. Exact half-up line rounding and
+cumulative split allocation are described in
+[money limits and rounding](docs/money-and-rounding.md). This patch does not
+widen storage or implement the tax engine.
+
+### US dollars
+
+Ordra accepts US dollars (USD) only. Amounts are stored in integer cents;
+12345 means $123.45. Setup, master data, orders, bank statements and subscription
+pricing reject other currencies. Market choices are limited to USD profiles.
+Historical document snapshots retain the currency originally recorded.
+
+The defaults migration changes new-record defaults only. It never converts
+existing amounts. On 21 November 2026, the owner-approved local ordra_dev demo
+reset cleared disposable business data and switched the existing ordra-demo
+workspace to USD. The login, membership, roles, branches, warehouse and retained
+accounting setup were preserved. Products, partners, prices, bank accounts and
+business transactions can be created again when needed; no new demo records
+were seeded into that workspace. A backup was restored successfully in an
+isolated database before deletion, and a reset event records the removed counts.
+
+When demo data is needed again, run `npm run prisma:seed:demo` against a local
+development database after applying migrations. The seed uses the existing
+`ordra-demo` workspace and `local-demo` plan, with USD amounts. It refuses to
+relabel a workspace that still uses another currency. The demo login is
+`owner@ordra-demo.test` with password `password123`; running the seed resets
+that demo account's password. Never use demo credentials in production.

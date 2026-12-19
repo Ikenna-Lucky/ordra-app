@@ -1,3 +1,4 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -24,7 +25,7 @@ export class CreateBankStatementLineDto {
 
   @IsInt()
   @Min(1)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   amountMinor!: number;
 
   @IsOptional()
@@ -59,14 +60,14 @@ export class CreateBankStatementDto {
 
   @IsOptional()
   @IsInt()
-  @Min(-999999999999)
-  @Max(999999999999)
+  @Min(-MAX_MONEY_MINOR)
+  @Max(MAX_MONEY_MINOR)
   openingBalanceMinor?: number;
 
   @IsOptional()
   @IsInt()
-  @Min(-999999999999)
-  @Max(999999999999)
+  @Min(-MAX_MONEY_MINOR)
+  @Max(MAX_MONEY_MINOR)
   closingBalanceMinor?: number;
 
   @IsArray()

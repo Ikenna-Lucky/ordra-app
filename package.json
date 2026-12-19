@@ -21,7 +21,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:seed": "ts-node prisma/seed/permissions.seed.ts",
-    "prisma:seed:demo": "ts-node prisma/seed/demo.seed.ts"
+    "prisma:seed:demo": "ts-node prisma/seed/demo.seed.ts",
+    "bootstrap:platform": "ts-node scripts/create-platform-owner.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1147.0",

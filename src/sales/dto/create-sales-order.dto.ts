@@ -1,8 +1,10 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
   IsInt,
+  IsNumber,
   IsISO8601,
   IsOptional,
   IsString,
@@ -17,6 +19,7 @@ export class CreateSalesOrderLineDto {
   @IsUUID()
   productId!: string;
 
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 6 })
   @Min(0.000001)
   @Max(999999999)
   orderedQty!: number;
@@ -27,13 +30,13 @@ export class CreateSalesOrderLineDto {
 
   @IsInt()
   @Min(0)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   unitPriceMinor!: number;
 
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   discountMinor?: number;
 
   @IsOptional()

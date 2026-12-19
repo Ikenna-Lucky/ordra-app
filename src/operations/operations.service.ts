@@ -23,6 +23,7 @@ import {
 } from '@prisma/client';
 import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { effectivePlanPrice } from '../common/platform-billing-pricing';
+import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { PlatformCheckoutGatewayService } from '../payment-gateways/platform-checkout-gateway.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -329,6 +330,8 @@ export class OperationsService {
     if (!invoice) {
       throw new NotFoundException('Platform subscription invoice not found for this tenant.');
     }
+
+    assertBaseCurrencyOnlyCurrency(invoice.currencyCode, 'USD');
 
     if (invoice.status === PlatformInvoiceStatus.CONFIRMED_PAID) {
       throw new BadRequestException('Platform subscription invoice is already paid.');

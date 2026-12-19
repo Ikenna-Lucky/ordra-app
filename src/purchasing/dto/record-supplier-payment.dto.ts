@@ -1,3 +1,4 @@
+import { MAX_MONEY_MINOR } from '../../common/money';
 import { SupplierPaymentMethod } from '@prisma/client';
 import { IsEnum, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
@@ -8,7 +9,7 @@ export class RecordSupplierPaymentDto {
 
   @IsInt()
   @Min(1)
-  @Max(999999999999)
+  @Max(MAX_MONEY_MINOR)
   amountMinor!: number;
 
   @IsOptional()

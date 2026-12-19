@@ -590,15 +590,13 @@ export class MasterDataService {
       select: { baseCurrency: true },
     });
 
-    return tenant?.baseCurrency ?? 'NGN';
+    return tenant?.baseCurrency ?? 'USD';
   }
 
   private async tenantTransactionCurrency(context: TenantContext, requestedCurrencyCode?: string) {
     const baseCurrency = await this.tenantBaseCurrency(context);
 
-    return requestedCurrencyCode
-      ? assertBaseCurrencyOnlyCurrency(requestedCurrencyCode, baseCurrency)
-      : baseCurrency;
+    return assertBaseCurrencyOnlyCurrency(requestedCurrencyCode ?? baseCurrency, baseCurrency);
   }
 
   private async tenantCountryCode(context: TenantContext) {

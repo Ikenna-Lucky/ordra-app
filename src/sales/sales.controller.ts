@@ -2,7 +2,6 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
-import { OrderVersionDto } from '../common/dto/order-version.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
@@ -71,23 +70,15 @@ export class SalesController {
   @Post('orders/:orderId/submit')
   @RequireIdempotency()
   @RequirePermission('sales.orders.manage')
-  submitOrder(
-    @Req() request: Request,
-    @Param('orderId') orderId: string,
-    @Body() dto: OrderVersionDto,
-  ) {
-    return this.sales.submitOrder(tenantContextFromRequest(request), orderId, dto);
+  submitOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.sales.submitOrder(tenantContextFromRequest(request), orderId);
   }
 
   @Post('orders/:orderId/cancel')
   @RequireIdempotency()
   @RequirePermission('sales.orders.manage')
-  cancelOrder(
-    @Req() request: Request,
-    @Param('orderId') orderId: string,
-    @Body() dto: OrderVersionDto,
-  ) {
-    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId, dto);
+  cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId);
   }
 
   @Post('orders/:orderId/approve')

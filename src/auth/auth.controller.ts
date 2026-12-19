@@ -1,3 +1,4 @@
+import { EndpointPolicy } from '../access/route-policy.guard';
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthenticatedRequest } from './auth.types';
 import { AuthGuard } from './auth.guard';
@@ -9,6 +10,7 @@ import { LoginThrottleGuard } from './login-throttle.guard';
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  @EndpointPolicy('public')
   @Post('login')
   @UseGuards(LoginThrottleGuard)
   login(@Body() dto: LoginDto) {

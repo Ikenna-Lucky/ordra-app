@@ -2,7 +2,6 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from
 import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
-import { OrderVersionDto } from '../common/dto/order-version.dto';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
@@ -22,14 +21,8 @@ export class PurchasingController {
 
   @Get('reports/control-summary')
   @RequirePermission('purchasing.orders.read')
-  getPurchasingControlSummary(
-    @Req() request: Request,
-    @Query() query: PurchasingReportQueryDto,
-  ) {
-    return this.purchasing.getPurchasingControlSummary(
-      tenantContextFromRequest(request),
-      query,
-    );
+  getPurchasingControlSummary(@Req() request: Request, @Query() query: PurchasingReportQueryDto) {
+    return this.purchasing.getPurchasingControlSummary(tenantContextFromRequest(request), query);
   }
 
   @Get('reports/payables-aging')
@@ -40,10 +33,7 @@ export class PurchasingController {
 
   @Get('reports/purchasing-exceptions')
   @RequirePermission('purchasing.orders.read')
-  getPurchasingExceptions(
-    @Req() request: Request,
-    @Query() query: PurchasingReportQueryDto,
-  ) {
+  getPurchasingExceptions(@Req() request: Request, @Query() query: PurchasingReportQueryDto) {
     return this.purchasing.getPurchasingExceptions(tenantContextFromRequest(request), query);
   }
 
@@ -102,11 +92,7 @@ export class PurchasingController {
     @Param('billId') billId: string,
     @Body() dto: RecordSupplierPaymentDto,
   ) {
-    return this.purchasing.recordSupplierPayment(
-      tenantContextFromRequest(request),
-      billId,
-      dto,
-    );
+    return this.purchasing.recordSupplierPayment(tenantContextFromRequest(request), billId, dto);
   }
 
   @Post('orders')
@@ -128,23 +114,15 @@ export class PurchasingController {
   @Post('orders/:orderId/submit')
   @RequireIdempotency()
   @RequirePermission('purchasing.orders.manage')
-  submitOrder(
-    @Req() request: Request,
-    @Param('orderId') orderId: string,
-    @Body() dto: OrderVersionDto,
-  ) {
-    return this.purchasing.submitOrder(tenantContextFromRequest(request), orderId, dto);
+  submitOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.purchasing.submitOrder(tenantContextFromRequest(request), orderId);
   }
 
   @Post('orders/:orderId/cancel')
   @RequireIdempotency()
   @RequirePermission('purchasing.orders.manage')
-  cancelOrder(
-    @Req() request: Request,
-    @Param('orderId') orderId: string,
-    @Body() dto: OrderVersionDto,
-  ) {
-    return this.purchasing.cancelOrder(tenantContextFromRequest(request), orderId, dto);
+  cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
+    return this.purchasing.cancelOrder(tenantContextFromRequest(request), orderId);
   }
 
   @Post('orders/:orderId/approve')

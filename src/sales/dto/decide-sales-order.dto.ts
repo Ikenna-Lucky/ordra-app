@@ -1,7 +1,6 @@
 import { IsOptional, IsString, MaxLength } from 'class-validator';
-import { OrderVersionDto } from '../../common/dto/order-version.dto';
 
-export class DecideSalesOrderDto extends OrderVersionDto {
+export class DecideSalesOrderDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)

@@ -1,3 +1,4 @@
+import { EndpointPolicy } from '../access/route-policy.guard';
 import { Body, Controller, Headers, HttpCode, Post, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { StripeWebhookService } from './stripe-webhook.service';
@@ -7,6 +8,7 @@ type RawBodyRequest = Request & {
 };
 
 @Controller('payment-webhooks/stripe')
+@EndpointPolicy('webhook-signature')
 export class StripeWebhookController {
   constructor(private readonly stripeWebhooks: StripeWebhookService) {}
 

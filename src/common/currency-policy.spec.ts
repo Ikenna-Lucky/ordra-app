@@ -13,7 +13,12 @@ describe('currency policy', () => {
     expect(() => assertBaseCurrencyOnlyCurrency('EUR', 'USD')).toThrow(BadRequestException);
   });
 
-  it('describes the simple base-currency-only policy', () => {
+  it('rejects other currencies even when they match the workspace currency', () => {
+    expect(() => assertBaseCurrencyOnlyCurrency('NGN', 'NGN')).toThrow(BadRequestException);
+    expect(() => assertBaseCurrencyOnlyCurrency('USD', 'NGN')).toThrow(BadRequestException);
+  });
+
+  it('describes the currency recorded on a historical document without relabelling it', () => {
     expect(tenantCurrencyPolicy('gbp')).toEqual({
       mode: 'BASE_CURRENCY_ONLY',
       accountingCurrency: 'GBP',

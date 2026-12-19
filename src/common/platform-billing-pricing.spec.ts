@@ -34,19 +34,34 @@ describe('platform billing pricing', () => {
       effectivePlanPrice(
         {
           priceMinor: 1500000,
-          currencyCode: 'NGN',
+          currencyCode: 'USD',
           marketPrices: [],
         },
         {
-          baseCurrency: 'NGN',
+          baseCurrency: 'USD',
           marketProfile: { code: 'NG', name: 'Nigeria' },
         },
       ),
     ).toEqual({
       priceMinor: 1500000,
-      currencyCode: 'NGN',
+      currencyCode: 'USD',
       market: { code: 'NG', name: 'Nigeria' },
       source: 'PLAN_DEFAULT',
     });
+  });
+
+  it('refuses a non-USD plan price instead of creating a non-USD subscription invoice', () => {
+    expect(() => effectivePlanPrice(
+      { priceMinor: 5000, currencyCode: 'NGN' },
+      { baseCurrency: 'USD' },
+    )).toThrow('Ordra supports US dollars (USD) only.');
+    expect(() => effectivePlanPrice(
+      {
+        priceMinor: 5000, currencyCode: 'USD',
+        marketPrices: [{ priceMinor: 5000, currencyCode: 'EUR', isActive: true,
+          marketProfile: { code: 'US', name: 'United States' } }],
+      },
+      { baseCurrency: 'USD', marketProfile: { code: 'US', name: 'United States' } },
+    )).toThrow('Ordra supports US dollars (USD) only.');
   });
 });
