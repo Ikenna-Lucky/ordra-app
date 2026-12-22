@@ -716,6 +716,8 @@ model Membership {
   userId          String
   user            User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
   status          MembershipStatus           @default(INVITED)
+  invitationHash String? @unique
+  invitationExpiresAt DateTime?
   roles           MembershipRole[]
   branchScopes    MembershipBranchScope[]
   warehouseScopes MembershipWarehouseScope[]
@@ -1279,6 +1281,8 @@ model EmailDispatch {
   requestedByUserId String?
   requestedByUser   User?               @relation("RequestedEmailDispatches", fields: [requestedByUserId], references: [id], onDelete: SetNull)
   attemptCount      Int                 @default(0)
+  availableAt       DateTime            @default(now())
+  providerMessageId String?
   sentAt            DateTime?
   failedAt          DateTime?
   errorMessage      String?

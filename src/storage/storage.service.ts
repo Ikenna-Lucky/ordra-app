@@ -1,6 +1,12 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   CreateDownloadUrlInput,
@@ -65,14 +71,24 @@ export class StorageService {
     }
   }
 
+  async deleteObject(storageKey: string) {
+    this.assertPersistentStorageConfigured();
+    await this.requiredS3Client().send(
+      new DeleteObjectCommand({ Bucket: this.requiredS3Bucket(), Key: storageKey }),
+      { abortSignal: AbortSignal.timeout(10000) },
+    );
+  }
+
   private async createSignedS3DownloadUrl(
     input: CreateDownloadUrlInput,
   ): Promise<CreateDownloadUrlResult> {
     try {
-      await this.requiredS3Client().send(new HeadObjectCommand({
-        Bucket: this.requiredS3Bucket(),
-        Key: input.storageKey,
-      }));
+      await this.requiredS3Client().send(
+        new HeadObjectCommand({
+          Bucket: this.requiredS3Bucket(),
+          Key: input.storageKey,
+        }),
+      );
     } catch {
       throw new ServiceUnavailableException('The stored file is not available for download.');
     }

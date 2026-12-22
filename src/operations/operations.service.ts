@@ -754,7 +754,7 @@ export class OperationsService {
     const notes = dto.notes?.trim() || undefined;
 
     return this.prisma.$transaction(async (tx) => {
-      // Policies are configuration only in this phase; cleanup workers must re-check legalHold later.
+      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${context.tenantId} FOR UPDATE`;
       const policy = await tx.tenantRetentionPolicy.upsert({
         where: {
           tenantId_subject: {
@@ -773,8 +773,8 @@ export class OperationsService {
         },
         update: {
           retainForDays: dto.retainForDays,
-          isEnabled: dto.isEnabled ?? true,
-          legalHold: dto.legalHold ?? false,
+          isEnabled: dto.isEnabled,
+          legalHold: dto.legalHold,
           notes,
           updatedByUserId: context.userId,
         },

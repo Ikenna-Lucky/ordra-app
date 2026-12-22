@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { BackgroundJobType, EmailDispatchStatus } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
@@ -6,7 +12,10 @@ import { RequestEmailDispatchDto } from './dto/request-email-dispatch.dto';
 
 @Injectable()
 export class EmailDispatchService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+  ) {}
 
   listEmailDispatches(context: TenantContext) {
     return this.prisma.emailDispatch.findMany({
@@ -33,10 +42,18 @@ export class EmailDispatchService {
   }
 
   async requestEmailDispatch(context: TenantContext, dto: RequestEmailDispatchDto) {
+    if (this.config.get('WORKSPACE_EMAIL_ENABLED') !== 'true')
+      throw new ServiceUnavailableException(
+        'Email delivery is not connected yet. Contact Ordra support to finish setup.',
+      );
     const recipientEmail = dto.recipientEmail.trim().toLowerCase();
     const subject = dto.subject.trim();
     const bodyText = dto.bodyText?.trim();
     const bodyHtml = dto.bodyHtml?.trim();
+
+    if ([recipientEmail, subject].some((value) => /[\r\n]/.test(value))) {
+      throw new BadRequestException('Enter an email address and subject on a single line.');
+    }
 
     if (subject.length === 0) {
       throw new BadRequestException('Email subject is required.');

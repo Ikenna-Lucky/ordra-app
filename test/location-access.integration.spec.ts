@@ -574,16 +574,49 @@ run('Location access through the API (PostgreSQL)', () => {
       const order = created.body as { id: string };
       const path = '/' + kind + '/orders/' + order.id;
       expect(await request(path, 'PATCH', { note: 'Updated draft' })).toMatchObject({
-        status: 200,
+        status: 400,
+        body: { code: 'VALIDATION_ERROR', details: ['property note should not exist'] },
       });
+      expect(await request(path)).toMatchObject({
+        status: 200,
+        body: { status: 'DRAFT', grandTotalMinor: 100 },
+      });
+      expect(
+        await request(path, 'PATCH', {
+          lines: [
+            {
+              productId,
+              orderedQty: 2,
+              [kind === 'sales' ? 'unitPriceMinor' : 'unitCostMinor']: 150,
+            },
+          ],
+        }),
+      ).toMatchObject({ status: 200, body: { status: 'DRAFT', grandTotalMinor: 300 } });
+      const persisted = await request(path);
+      expect(persisted).toMatchObject({ status: 200, body: { grandTotalMinor: 300 } });
+      const saved = persisted.body as {
+        lines: Array<{ productId: string; orderedQty: string }>;
+      };
+      expect(saved.lines).toHaveLength(1);
+      expect(saved.lines[0].productId).toBe(productId);
+      expect(Number(saved.lines[0].orderedQty)).toBe(2);
       expect(await request(path + '/submit', 'POST', {})).toMatchObject({
         status: 201,
-        body: { status: 'AWAITING_APPROVAL' },
+        body: { status: 'AWAITING_APPROVAL', grandTotalMinor: 300 },
       });
       expect(await request(path + '/approve', 'POST', {})).toMatchObject({
         status: 201,
-        body: { status: 'APPROVED' },
+        body: { status: 'APPROVED', grandTotalMinor: 300 },
       });
+      expect(
+        await prisma.auditEvent.count({
+          where: {
+            tenantId,
+            entityId: order.id,
+            action: kind === 'sales' ? 'SALES_ORDER_UPDATED' : 'PURCHASE_ORDER_UPDATED',
+          },
+        }),
+      ).toBe(1);
     },
   );
 

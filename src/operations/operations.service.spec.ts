@@ -448,6 +448,7 @@ describe('OperationsService', () => {
       legalHold: false,
     };
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       tenantRetentionPolicy: {
         upsert: jest.fn().mockResolvedValue(savedPolicy),
       },
@@ -641,20 +642,24 @@ describe('OperationsService', () => {
   it('refuses a cached payment link for an old non-USD invoice', async () => {
     const prisma = {
       platformSubscriptionInvoice: {
-        findFirst: jest.fn().mockResolvedValue(platformInvoiceFixture({
-          currencyCode: 'NGN',
-          paymentProvider: PlatformPaymentProvider.PAYSTACK,
-          providerAccessCode: 'old-access-code',
-          paymentCheckoutUrl: 'https://checkout.paystack.com/old-link',
-        })),
+        findFirst: jest.fn().mockResolvedValue(
+          platformInvoiceFixture({
+            currencyCode: 'NGN',
+            paymentProvider: PlatformPaymentProvider.PAYSTACK,
+            providerAccessCode: 'old-access-code',
+            paymentCheckoutUrl: 'https://checkout.paystack.com/old-link',
+          }),
+        ),
       },
     };
     const checkoutGateway = { initializeCheckout: jest.fn() };
     const service = new OperationsService(prisma as never, checkoutGateway as never);
-    await expect(service.initializePlatformInvoicePayment(
-      { tenantId: 'tenant_1', userId: 'user_1', membershipId: 'membership_1' },
-      'platform_invoice_1',
-    )).rejects.toThrow('Ordra supports US dollars (USD) only.');
+    await expect(
+      service.initializePlatformInvoicePayment(
+        { tenantId: 'tenant_1', userId: 'user_1', membershipId: 'membership_1' },
+        'platform_invoice_1',
+      ),
+    ).rejects.toThrow('Ordra supports US dollars (USD) only.');
     expect(checkoutGateway.initializeCheckout).not.toHaveBeenCalled();
   });
 

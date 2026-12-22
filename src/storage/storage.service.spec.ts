@@ -14,21 +14,23 @@ describe('StorageService', () => {
 
     expect(() => service.assertPersistentStorageConfigured()).toThrow('not configured');
 
-    await expect(service.createDownloadUrl({
-      storageKey: 'tenants/tenant_1/exports/export_1.json',
-      fileName: 'export.json',
-      mimeType: 'application/json',
-      expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(
+      service.createDownloadUrl({
+        storageKey: 'tenants/tenant_1/exports/export_1.json',
+        fileName: 'export.json',
+        mimeType: 'application/json',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('creates signed S3-compatible download URLs when configured', async () => {
+  it('creates signed downloads using a Neon branch endpoint and signing region', async () => {
     const send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never);
     const service = new StorageService(
       config({
         STORAGE_PROVIDER: 's3_compatible',
-        STORAGE_S3_ENDPOINT: 'https://example-account.r2.cloudflarestorage.com',
-        STORAGE_S3_REGION: 'auto',
+        STORAGE_S3_ENDPOINT: 'https://br-example.storage.c-2.eu-central-1.aws.neon.tech',
+        STORAGE_S3_REGION: 'eu-central-1',
         STORAGE_S3_BUCKET: 'ordra-test-files',
         STORAGE_ACCESS_KEY_ID: 'test-access-key',
         STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
@@ -43,7 +45,12 @@ describe('StorageService', () => {
     });
 
     expect(result.provider).toBe('s3_compatible');
-    expect(result.downloadUrl).toContain('https://example-account.r2.cloudflarestorage.com');
+    expect(result.downloadUrl).toContain(
+      'https://br-example.storage.c-2.eu-central-1.aws.neon.tech',
+    );
+    const download = new URL(result.downloadUrl);
+    expect(download.pathname).toBe('/ordra-test-files/tenants/tenant_1/exports/export_1.json');
+    expect(download.searchParams.get('X-Amz-Credential')).toContain('/eu-central-1/s3/');
     expect(result.downloadUrl).toContain('X-Amz-Signature=');
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -53,8 +60,8 @@ describe('StorageService', () => {
     const service = new StorageService(
       config({
         STORAGE_PROVIDER: 's3_compatible',
-        STORAGE_S3_ENDPOINT: 'https://example-account.r2.cloudflarestorage.com',
-        STORAGE_S3_REGION: 'auto',
+        STORAGE_S3_ENDPOINT: 'https://br-example.storage.c-2.eu-central-1.aws.neon.tech',
+        STORAGE_S3_REGION: 'eu-central-1',
         STORAGE_S3_BUCKET: 'ordra-test-files',
         STORAGE_ACCESS_KEY_ID: 'test-access-key',
         STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
@@ -79,18 +86,22 @@ describe('StorageService', () => {
 
   it('sends streamed exports with an explicit content length', async () => {
     const send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never);
-    const service = new StorageService(config({
-      STORAGE_PROVIDER: 's3_compatible',
-      STORAGE_S3_ENDPOINT: 'https://example-account.r2.cloudflarestorage.com',
-      STORAGE_S3_BUCKET: 'ordra-test-files',
-      STORAGE_ACCESS_KEY_ID: 'test-access-key',
-      STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
-    }));
+    const service = new StorageService(
+      config({
+        STORAGE_PROVIDER: 's3_compatible',
+        STORAGE_S3_ENDPOINT: 'https://br-example.storage.c-2.eu-central-1.aws.neon.tech',
+        STORAGE_S3_BUCKET: 'ordra-test-files',
+        STORAGE_ACCESS_KEY_ID: 'test-access-key',
+        STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
+      }),
+    );
     const body = Readable.from('{"ok":true}');
 
     await service.putObject({
       storageKey: 'tenants/tenant_1/exports/export_1.json',
-      body, contentLength: 11, mimeType: 'application/json',
+      body,
+      contentLength: 11,
+      mimeType: 'application/json',
     });
 
     const command = send.mock.calls[0]?.[0];
@@ -104,21 +115,25 @@ describe('StorageService', () => {
     jest.spyOn(S3Client.prototype, 'send').mockImplementation(() => {
       throw new Error('Not found');
     });
-    const service = new StorageService(config({
-      STORAGE_PROVIDER: 's3_compatible',
-      STORAGE_S3_ENDPOINT: 'https://example-account.r2.cloudflarestorage.com',
-      STORAGE_S3_REGION: 'auto',
-      STORAGE_S3_BUCKET: 'ordra-test-files',
-      STORAGE_ACCESS_KEY_ID: 'test-access-key',
-      STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
-    }));
+    const service = new StorageService(
+      config({
+        STORAGE_PROVIDER: 's3_compatible',
+        STORAGE_S3_ENDPOINT: 'https://br-example.storage.c-2.eu-central-1.aws.neon.tech',
+        STORAGE_S3_REGION: 'eu-central-1',
+        STORAGE_S3_BUCKET: 'ordra-test-files',
+        STORAGE_ACCESS_KEY_ID: 'test-access-key',
+        STORAGE_SECRET_ACCESS_KEY: 'test-secret-key',
+      }),
+    );
 
-    await expect(service.createDownloadUrl({
-      storageKey: 'tenants/tenant_1/exports/missing.json',
-      fileName: 'missing.json',
-      mimeType: 'application/json',
-      expiresAt: new Date('2099-01-01T00:00:00.000Z'),
-    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(
+      service.createDownloadUrl({
+        storageKey: 'tenants/tenant_1/exports/missing.json',
+        fileName: 'missing.json',
+        mimeType: 'application/json',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('does not persist objects in placeholder mode', async () => {

@@ -7,11 +7,11 @@ import {
   AccessRequestReviewController,
 } from './access-requests.controller';
 import { AccessRequestsService } from './access-requests.service';
-import { GmailDeliveryService } from './gmail-delivery.service';
+import { GmailModule } from '../email-dispatch/gmail.module';
 import { AccessRequestThrottleGuard } from './access-request-throttle.guard';
 @Module({
-  imports: [AuthModule, PlatformAuthModule, TenantsModule],
+  imports: [AuthModule, PlatformAuthModule, TenantsModule, GmailModule],
   controllers: [AccessRequestsController, AccessRequestReviewController],
-  providers: [AccessRequestsService, GmailDeliveryService, AccessRequestThrottleGuard],
+  providers: [AccessRequestsService, AccessRequestThrottleGuard],
 })
 export class AccessRequestsModule {}

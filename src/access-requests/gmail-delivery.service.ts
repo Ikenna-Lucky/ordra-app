@@ -11,14 +11,18 @@ export class GmailDeliveryService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
   ) {}
   onModuleInit() {
-    if (this.config.get('ONBOARDING_EMAIL_PROVIDER') !== 'gmail') return;
+    if (
+      this.config.get('ONBOARDING_EMAIL_PROVIDER') !== 'gmail' &&
+      this.config.get('WORKSPACE_EMAIL_ENABLED') !== 'true'
+    )
+      return;
     this.timer = setInterval(() => void this.deliverPending(), 15000);
     this.timer.unref();
   }
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
   }
-  async send(recipient: string, subject: string, body: string) {
+  async send(recipient: string, subject: string, body: string, html?: string) {
     const sender = this.config.getOrThrow<string>('GMAIL_SENDER_EMAIL');
     if ([sender, recipient, subject].some((value) => /[\r\n]/.test(value)))
       throw new Error('Invalid mail header');
@@ -36,8 +40,8 @@ export class GmailDeliveryService implements OnModuleInit, OnModuleDestroy {
     const token = (await tokenResponse.json()) as { access_token?: string };
     if (!token.access_token) throw new Error('Gmail access token missing');
     const raw = Buffer.from(
-      `From: ${sender}\r\nTo: ${recipient}\r\nSubject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${
-        Buffer.from(body)
+      `From: ${sender}\r\nTo: ${recipient}\r\nSubject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=\r\nMIME-Version: 1.0\r\nContent-Type: ${html ? 'text/html' : 'text/plain'}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${
+        Buffer.from(html ?? body)
           .toString('base64')
           .match(/.{1,76}/g)
           ?.join('\r\n') ?? ''

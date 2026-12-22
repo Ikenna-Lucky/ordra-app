@@ -55,27 +55,20 @@ residency. Record any customer-specific residency requirements before onboarding
 
 ## 3. Neon Object Storage: create private file storage
 
-Neon Object Storage and Cloudflare R2 both provide S3-compatible file storage.
-Ordra's current storage adapter uses PutObject, HeadObject and presigned GetObject,
-which Neon supports. For this first live deployment, use Neon storage so there is
-one fewer account to configure. This choice still needs a live upload and signed
-download test before business exports are relied on.
+Use Neon Object Storage through Ordra's existing S3-compatible client. Open the
+Ordra project and select the branch for this environment, then create a private
+`ordra-documents` bucket on its **Object storage** page.
 
-1. In the Neon project, select the production branch, open **Object storage**,
-   select **New bucket**, name it `ordra-live-files`, and choose **private** access.
-   Do not choose `public_read`: exports can contain business records.
-2. Create a branch-scoped storage credential with read and write scopes for
-   server-side use. In the Neon Console, note the branch's S3 endpoint and region;
-   save the credential's `token_id` (S3 Access Key ID) and
-   `s3_secret_access_key` (S3 Secret Access Key) privately. Do not send them in chat.
-3. Enter the exact endpoint, region, bucket name and keys into Render's
-   environment settings using the names below. Do not assume the S3 signing
-   region is the same text as the database region; use the value Neon provides.
+Use **Connect → Storage** to obtain the branch's endpoint and signing region.
+Create a dedicated credential under **Settings → Credentials**, with both
+`storage:read` and `storage:write`. Map its `token_id` to the access key ID and
+`s3_secret_access_key` to the secret. Keep these values in the backend environment.
 
-Neon Free currently includes 5 GB of Object Storage per project. Cloudflare R2
-Standard currently includes 10 GB-month per month and is an option later if
-Ordra needs more file space or an independent storage provider. Neither object
-store is, by itself, a backup of the PostgreSQL database.
+Follow [the Ordra setup guide](SETTINGS_FLOWS.md#connect-neon-object-storage) and
+[Neon's storage instructions](https://neon.com/docs/storage/get-started). Confirm
+that the project is in a supported region if storage is unavailable. Verify an
+actual upload and authorized signed download before relying on business exports.
+Object storage is not a backup of the PostgreSQL database.
 
 ## 4. Render: deploy `ordra-app`
 
@@ -102,11 +95,11 @@ from the named service and must not be committed:
 | `CORS_ALLOWED_ORIGINS`      | `https://ordra-erp.vercel.app`                               |
 | `TENANT_PROVISIONING_TOKEN` | Unique random secret of at least 32 characters               |
 | `STORAGE_PROVIDER`          | `s3_compatible`                                              |
-| `STORAGE_S3_ENDPOINT`       | Neon production branch S3 endpoint                           |
-| `STORAGE_S3_REGION`         | Exact S3 region Neon provides (for example, `us-east-2`)     |
-| `STORAGE_S3_BUCKET`         | `ordra-live-files` private bucket                            |
-| `STORAGE_ACCESS_KEY_ID`     | Neon storage credential `token_id`                           |
-| `STORAGE_SECRET_ACCESS_KEY` | Neon storage credential `s3_secret_access_key`               |
+| `STORAGE_S3_ENDPOINT`       | Neon branch storage endpoint from Connect → Storage          |
+| `STORAGE_S3_REGION`         | Exact S3 signing region supplied by Neon                     |
+| `STORAGE_S3_BUCKET`         | `ordra-documents` private bucket                             |
+| `STORAGE_ACCESS_KEY_ID`     | Neon credential `token_id`                                   |
+| `STORAGE_SECRET_ACCESS_KEY` | Neon credential `s3_secret_access_key`                       |
 | `PAYMENT_GATEWAY_PROVIDER`  | `disabled` until billing is separately configured and tested |
 
 Render supplies `PORT`; do not set it manually. `REDIS_URL` is not required by

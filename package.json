@@ -4,7 +4,7 @@
   "private": true,
   "description": "Ordra multi-tenant ERP backend API",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=24.9 <25"
   },
   "license": "UNLICENSED",
   "scripts": {
@@ -13,9 +13,9 @@
     "dev": "nest start --watch",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\"",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"prisma/**/*.prisma\"",
-    "test": "jest",
-    "test:integration": "jest --runInBand --testPathPatterns=integration.spec.ts --globalSetup=./test/require-test-database.ts",
-    "test:watch": "jest --watch",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --testPathPatterns=integration.spec.ts --globalSetup=./test/require-test-database.ts",
+    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
@@ -36,6 +36,7 @@
     "class-validator": "^0.14.2",
     "helmet": "^8.1.0",
     "nestjs-pino": "^4.4.0",
+    "pdfkit": "^0.21.0",
     "pino-http": "^10.5.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
@@ -50,6 +51,7 @@
     "@types/express": "^5.0.3",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.5.2",
+    "@types/pdfkit": "^0.17.7",
     "eslint": "^9.36.0",
     "eslint-config-prettier": "^10.1.8",
     "jest": "^30.1.3",

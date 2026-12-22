@@ -30,6 +30,12 @@ export class IdentityController {
     return this.identity.activateMember(tenantContextFromRequest(request), membershipId);
   }
 
+  @Post('members/:membershipId/resend-invitation')
+  @RequirePermission('identity.members.manage')
+  resendInvitation(@Req() request: Request, @Param('membershipId') membershipId: string) {
+    return this.identity.resendInvitation(tenantContextFromRequest(request), membershipId);
+  }
+
   @Patch('members/:membershipId/disable')
   @RequirePermission('identity.members.manage')
   disableMember(@Req() request: Request, @Param('membershipId') membershipId: string) {

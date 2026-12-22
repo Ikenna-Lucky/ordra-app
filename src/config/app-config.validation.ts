@@ -17,6 +17,8 @@ const appConfigSchema = z
       ),
     TENANT_PROVISIONING_TOKEN: z.string().min(32).optional(),
     ONBOARDING_EMAIL_PROVIDER: z.enum(['disabled', 'gmail']).default('disabled'),
+    WORKSPACE_EMAIL_ENABLED: z.enum(['true', 'false']).default('false'),
+    RETENTION_CLEANUP_ENABLED: z.enum(['true', 'false']).default('false'),
     PUBLIC_APP_URL: z
       .string()
       .url()
@@ -51,7 +53,7 @@ const appConfigSchema = z
       .default('info'),
   })
   .superRefine((config, context) => {
-    if (config.ONBOARDING_EMAIL_PROVIDER === 'gmail') {
+    if (config.ONBOARDING_EMAIL_PROVIDER === 'gmail' || config.WORKSPACE_EMAIL_ENABLED === 'true') {
       for (const key of [
         'GMAIL_SENDER_EMAIL',
         'GMAIL_CLIENT_ID',

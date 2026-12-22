@@ -457,3 +457,16 @@ passed; all 162 unit tests across 43 suites passed. The revised integration test
 were not executed because no disposable test database was configured and Docker
 was unavailable. The first frontend build compiled and generated pages, then was
 stopped by a Next.js dependency security advisory; no dependencies were changed.
+
+## Order-edit API test verification (22 December 2026)
+
+The two location-access order workflow tests incorrectly expected an unsupported
+`note` field to be accepted. Both update DTOs reject that field through the strict
+validation pipe. The tests now assert that rejection leaves the draft unchanged,
+then edit supported quantity/price fields and verify saved values, totals through
+submission/approval, and exactly one update audit event. No revision values were
+added and no API or business-state safeguards were changed.
+
+All 22 location-access tests passed, followed by all 106 integration tests across
+12 suites, using the isolated `ordra_settings_20261221_qa` database. Targeted ESLint
+and backend typecheck passed. No live tenant records were changed.

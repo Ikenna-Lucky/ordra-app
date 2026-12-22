@@ -17,6 +17,8 @@ import { PrismaService } from '../src/database/prisma.service';
 import { IdentityController } from '../src/identity/identity.controller';
 import { IdentityService } from '../src/identity/identity.service';
 import { administrationFixture } from './administration-fixture';
+import { ConfigService } from '@nestjs/config';
+import { MemberInvitationsService } from '../src/identity/member-invitations.service';
 
 const databaseUrl = process.env.ORDRA_TEST_DATABASE_URL;
 const run = databaseUrl ? describe : describe.skip;
@@ -25,6 +27,21 @@ run('Identity administration protections (PostgreSQL)', () => {
   let prisma: PrismaClient;
   let access: AccessService;
   let identity: IdentityService;
+  let invitations: MemberInvitationsService;
+  async function acceptInvitation(membershipId: string) {
+    const member = await prisma.membership.findUniqueOrThrow({
+      where: { id: membershipId },
+      include: { user: true },
+    });
+    const mail = await prisma.onboardingEmail.findFirstOrThrow({
+      where: { recipient: member.user.email },
+      orderBy: { createdAt: 'desc' },
+    });
+    await invitations.accept(
+      /token=([a-f0-9]{64})/.exec(mail.body)![1],
+      'existing-qa-password-123',
+    );
+  }
   let admin: Awaited<ReturnType<typeof administrationFixture>>;
   let tenantId: string;
 
@@ -35,7 +52,15 @@ run('Identity administration protections (PostgreSQL)', () => {
     prisma = new PrismaClient({ datasources: { db: { url: databaseUrl! } } });
     const db = prisma as PrismaService;
     access = new AccessService(db);
-    identity = new IdentityService(db);
+    invitations = new MemberInvitationsService(
+      db,
+      new ConfigService({
+        PUBLIC_APP_URL: 'http://localhost:3000',
+        ONBOARDING_EMAIL_PROVIDER: 'gmail',
+      }),
+      new PasswordService(),
+    );
+    identity = new IdentityService(db, invitations);
   });
 
   beforeEach(async () => {
@@ -116,7 +141,7 @@ run('Identity administration protections (PostgreSQL)', () => {
       displayName: 'Auditor',
       roleIds: [role.id],
     });
-    await identity.activateMember(limited.context, target.id);
+    await acceptInvitation(target.id);
     await identity.removeRole(limited.context, target.id, role.id);
     await identity.assignRole(limited.context, target.id, { roleId: role.id });
     await access.grantPermission(limited.context, role.id, 'sales.orders.read');
@@ -124,7 +149,14 @@ run('Identity administration protections (PostgreSQL)', () => {
     await identity.disableMember(limited.context, target.id);
     const events = await prisma.auditEvent.findMany({ where: { tenantId } });
     expect(events).toHaveLength(8);
-    expect(events.every((event) => event.userId === limited.context.userId)).toBe(true);
+    expect(
+      events
+        .filter((event) => event.action !== 'MEMBER_INVITATION_ACCEPTED')
+        .every((event) => event.userId === limited.context.userId),
+    ).toBe(true);
+    expect(events.find((event) => event.action === 'MEMBER_INVITATION_ACCEPTED')?.userId).toBe(
+      target.userId,
+    );
   });
 
   it('protects the last administrator even when permissions come from several roles', async () => {
@@ -200,7 +232,7 @@ run('Identity administration protections (PostgreSQL)', () => {
       data: {
         email: `${randomUUID()}@example.test`,
         displayName: 'Original name',
-        passwordHash: 'unchanged-hash',
+        passwordHash: await new PasswordService().hashPassword('existing-qa-password-123'),
       },
     });
     const foreign = await prisma.membership.create({
@@ -222,7 +254,7 @@ run('Identity administration protections (PostgreSQL)', () => {
         displayName: 'Another rename',
       }),
     ).rejects.toThrow('already has a membership');
-    await identity.activateMember(admin.context, invited.id);
+    await acceptInvitation(invited.id);
     const session = await prisma.session.create({
       data: {
         tenantId,
@@ -433,6 +465,8 @@ run('Identity administration protections (PostgreSQL)', () => {
       email: `${randomUUID()}@example.test`,
       displayName: 'Target',
     });
+    await acceptInvitation(target.id);
+    await identity.disableMember(admin.context, target.id);
     const role = await access.createRole(admin.context, {
       name: 'Reader',
       permissionKeys: ['sales.orders.read'],
@@ -476,7 +510,7 @@ run('Identity administration protections (PostgreSQL)', () => {
       ).rejects.toThrow('qa member audit failure');
       expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
       expect((await prisma.membership.findUniqueOrThrow({ where: { id: target.id } })).status).toBe(
-        'INVITED',
+        'DISABLED',
       );
       expect(
         (await prisma.session.findUniqueOrThrow({ where: { id: session.id } })).revokedAt,

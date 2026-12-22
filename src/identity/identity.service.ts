@@ -14,15 +14,19 @@ import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
+import { MemberInvitationsService } from './member-invitations.service';
 
 @Injectable()
 export class IdentityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly invitations: MemberInvitationsService,
+  ) {}
 
   async listMembers(context: TenantContext) {
     return this.prisma.membership.findMany({
       where: { tenantId: context.tenantId },
-      include: memberInclude,
+      select: memberSelect,
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -69,9 +73,10 @@ export class IdentityService {
             create: (dto.warehouseIds ?? []).map((warehouseId) => ({ warehouseId })),
           },
         },
-        include: memberInclude,
+        select: memberSelect,
       });
 
+      await this.invitations.enqueue(tx, membership.id);
       await tx.auditEvent.create({
         data: {
           tenantId: context.tenantId,
@@ -98,6 +103,10 @@ export class IdentityService {
     return this.prisma.$transaction(async (tx) => {
       const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
       const target = await this.assertMembership(context, membershipId, tx);
+      if (target.status === 'INVITED' || target.invitationExpiresAt)
+        throw new BadRequestException(
+          'This member must accept their invitation before they can sign in.',
+        );
       assertDelegable(permissions, this.memberPermissions(context, target));
       const membership = await tx.membership.update({
         where: {
@@ -105,7 +114,7 @@ export class IdentityService {
           tenantId: context.tenantId,
         },
         data: { status: 'ACTIVE' },
-        include: memberInclude,
+        select: memberSelect,
       });
 
       await this.recordAudit(tx, context, {
@@ -123,6 +132,24 @@ export class IdentityService {
     });
   }
 
+  async resendInvitation(context: TenantContext, membershipId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const permissions = await administrationPermissions(tx, context, 'identity.members.manage');
+      const member = await this.assertMembership(context, membershipId, tx);
+      assertDelegable(permissions, this.memberPermissions(context, member));
+      if (member.status === 'DISABLED' && member.invitationExpiresAt)
+        await tx.membership.update({ where: { id: member.id }, data: { status: 'INVITED' } });
+      await this.invitations.enqueue(tx, member.id);
+      await this.recordAudit(tx, context, {
+        action: 'MEMBER_INVITATION_RESENT',
+        entityType: 'Membership',
+        entityId: member.id,
+        metadata: {},
+      });
+    });
+    return { message: 'A new invitation has been queued for delivery.' };
+  }
+
   async disableMember(context: TenantContext, membershipId: string) {
     if (membershipId === context.membershipId) {
       throw new BadRequestException('You cannot disable your own membership.');
@@ -137,8 +164,8 @@ export class IdentityService {
           id: membershipId,
           tenantId: context.tenantId,
         },
-        data: { status: 'DISABLED' },
-        include: memberInclude,
+        data: { status: 'DISABLED', invitationHash: null },
+        select: memberSelect,
       });
 
       await assertAdministratorRemains(tx, context.tenantId);
@@ -329,7 +356,14 @@ export class IdentityService {
   }
 }
 
-const memberInclude = {
+const memberSelect = {
+  invitationExpiresAt: true,
+  id: true,
+  tenantId: true,
+  userId: true,
+  status: true,
+  createdAt: true,
+  updatedAt: true,
   user: {
     select: {
       id: true,
