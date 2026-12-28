@@ -7,6 +7,7 @@ import { AuthenticatedRequest } from '../src/auth/auth.types';
 import { PrismaService } from '../src/database/prisma.service';
 import { FinanceService } from '../src/finance/finance.service';
 import { IdempotencyInterceptor } from '../src/idempotency/idempotency.interceptor';
+import { postingTransaction } from '../src/idempotency/posting-transaction';
 import { REQUIRE_IDEMPOTENCY } from '../src/idempotency/require-idempotency.decorator';
 import { InventoryService } from '../src/inventory/inventory.service';
 import { tenantContextFromRequest } from '../src/tenancy/request-context';
@@ -215,5 +216,88 @@ run('Posting receipts and business commits (PostgreSQL)', () => {
     ).rejects.toThrow('process stopped');
     await expect(execute(request(key), adjust)).rejects.toThrow('outcome needs verification');
     expect(await prisma.stockMovement.count({ where: { tenantId: context.tenantId } })).toBe(0);
+  });
+
+  describe('when two people save at once', () => {
+    const where = () => ({
+      tenantId_productId_warehouseId: { tenantId: context.tenantId, productId, warehouseId },
+    });
+    const onHand = async () =>
+      Number((await prisma.stockBalance.findUniqueOrThrow({ where: where() })).onHandQty);
+
+    beforeEach(async () => {
+      await prisma.stockBalance.create({
+        data: { tenantId: context.tenantId, warehouseId, productId, onHandQty: 10 },
+      });
+    });
+
+    // Adds 2 to stock, while someone else saves first on the given number of tries.
+    function addStock(clashes: number, lockRow = false) {
+      const tries = { count: 0 };
+      const action = (ctx: TenantContext) =>
+        postingTransaction(
+          db,
+          ctx,
+          async (tx) => {
+            tries.count++;
+            await tx.stockBalance.findUniqueOrThrow({ where: where() });
+            if (tries.count <= clashes) {
+              await prisma.stockBalance.update({
+                where: where(),
+                data: { onHandQty: { increment: 1 } },
+              });
+            }
+            if (lockRow) {
+              await tx.$queryRaw`SELECT "id" FROM "StockBalance"
+                WHERE "tenantId" = ${context.tenantId} FOR UPDATE`;
+            }
+            await tx.stockBalance.update({
+              where: where(),
+              data: { onHandQty: { increment: 2 } },
+            });
+            return { saved: true };
+          },
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+      return { action, tries };
+    }
+
+    it.each([false, true])('tries again and saves once (row locked: %s)', async (lockRow) => {
+      const key = randomUUID();
+      const { action, tries } = addStock(1, lockRow);
+      expect(await execute(request(key), action)).toEqual({ saved: true });
+      expect(tries.count).toBe(2);
+      expect(await onHand()).toBe(13);
+      expect((await receipt(key)).status).toBe('COMPLETED');
+    });
+
+    it('asks the user to try again when it keeps clashing, and lets them', async () => {
+      const key = randomUUID();
+      const { action, tries } = addStock(3);
+      await expect(execute(request(key), action)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'SAVE_CLASH' },
+      });
+      expect(tries.count).toBe(3);
+      expect(await onHand()).toBe(13);
+
+      expect(await execute(request(key), action)).toEqual({ saved: true });
+      expect(await onHand()).toBe(15);
+    });
+
+    it('does not repeat a save that failed for another reason', async () => {
+      const key = randomUUID();
+      let tries = 0;
+      await expect(
+        execute(request(key), (ctx) =>
+          postingTransaction(db, ctx, () => {
+            tries++;
+            return Promise.reject(new Error('not a clash'));
+          }),
+        ),
+      ).rejects.toThrow('not a clash');
+      expect(tries).toBe(1);
+      expect((await receipt(key)).status).toBe('IN_PROGRESS');
+    });
   });
 });
