@@ -124,6 +124,62 @@ run('Stock adjustments and repeated product lines (PostgreSQL)', () => {
     },
   );
 
+  describe('stock counts', () => {
+    const openCount = () =>
+      inventory.createStockCount(context, {
+        reference: `COUNT-${randomUUID()}`,
+        warehouseId,
+        productIds: [productId],
+      });
+    type Count = Awaited<ReturnType<typeof openCount>>;
+    const record = (count: Count, physicalQty: number) =>
+      inventory.recordStockCountLine(context, count.id, count.lines[0].id, { physicalQty });
+    async function approve(count: Count) {
+      await inventory.submitStockCount(context, count.id);
+      await inventory.postStockCount(context, count.id);
+    }
+
+    it('does not remove stock twice when it moves before the number is entered', async () => {
+      await seed(10);
+      const count = await openCount();
+      await adjust(-3);
+      const line = await record(count, 7);
+      expect(Number(line.systemQtySnapshot)).toBe(7);
+      expect(Number(line.varianceQty)).toBe(0);
+      await approve(count);
+      expect(Number((await balance()).onHandQty)).toBe(7);
+      expect(await prisma.stockMovement.count({ where: { sourceId: count.id } })).toBe(0);
+    });
+
+    it('keeps stock movements made after the number is entered', async () => {
+      await seed(10);
+      const count = await openCount();
+      await record(count, 9);
+      await adjust(-3);
+      await approve(count);
+      expect(Number((await balance()).onHandQty)).toBe(6);
+    });
+
+    it('uses the latest stock when a number is entered again', async () => {
+      await seed(10);
+      const count = await openCount();
+      await record(count, 9);
+      await adjust(5);
+      const line = await record(count, 14);
+      expect(Number(line.varianceQty)).toBe(-1);
+      await approve(count);
+      expect(Number((await balance()).onHandQty)).toBe(14);
+    });
+
+    it('counts a product that had no stock when the count was opened', async () => {
+      const count = await openCount();
+      await adjust(4);
+      await record(count, 5);
+      await approve(count);
+      expect(Number((await balance()).onHandQty)).toBe(5);
+    });
+  });
+
   it('does not consume reserved or quarantined stock, including simultaneous reductions', async () => {
     await seed(10, 4, 3);
     const results = await Promise.allSettled([adjust(-2), adjust(-2)]);

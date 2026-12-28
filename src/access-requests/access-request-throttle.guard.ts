@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Request, Response } from 'express';
+import { visitorIp } from '../common/visitor-ip';
 import { PrismaService } from '../database/prisma.service';
 @Injectable()
 export class AccessRequestThrottleGuard implements CanActivate {
@@ -9,7 +10,7 @@ export class AccessRequestThrottleGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
     const key = createHash('sha256')
-      .update(`onboarding:${req.ip ?? req.socket.remoteAddress ?? 'unknown'}`)
+      .update(`onboarding:${visitorIp(req)}`)
       .digest('hex');
     const [bucket] = await this.prisma.$queryRaw<Array<{ attempts: number; expiresAt: Date }>>`
       INSERT INTO "LoginThrottle" ("key", "attempts", "expiresAt") VALUES (${key}, 1, CURRENT_TIMESTAMP + INTERVAL '15 minutes')

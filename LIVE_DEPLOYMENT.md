@@ -88,19 +88,20 @@ service, set Pre-deploy to `npx prisma migrate deploy && npm run prisma:seed`.
 Set these **Render environment variables**. Values in angle brackets are obtained
 from the named service and must not be committed:
 
-| Variable                    | Value                                                        |
-| --------------------------- | ------------------------------------------------------------ |
-| `NODE_ENV`                  | `production`                                                 |
-| `DATABASE_URL`              | Neon direct PostgreSQL URL                                   |
-| `CORS_ALLOWED_ORIGINS`      | `https://ordra-erp.vercel.app`                               |
-| `TENANT_PROVISIONING_TOKEN` | Unique random secret of at least 32 characters               |
-| `STORAGE_PROVIDER`          | `s3_compatible`                                              |
-| `STORAGE_S3_ENDPOINT`       | Neon branch storage endpoint from Connect → Storage          |
-| `STORAGE_S3_REGION`         | Exact S3 signing region supplied by Neon                     |
-| `STORAGE_S3_BUCKET`         | `ordra-documents` private bucket                             |
-| `STORAGE_ACCESS_KEY_ID`     | Neon credential `token_id`                                   |
-| `STORAGE_SECRET_ACCESS_KEY` | Neon credential `s3_secret_access_key`                       |
-| `PAYMENT_GATEWAY_PROVIDER`  | `disabled` until billing is separately configured and tested |
+| Variable                    | Value                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `NODE_ENV`                  | `production`                                                                  |
+| `DATABASE_URL`              | Neon direct PostgreSQL URL                                                    |
+| `CORS_ALLOWED_ORIGINS`      | `https://ordra-erp.vercel.app`                                                |
+| `TENANT_PROVISIONING_TOKEN` | Unique random secret of at least 32 characters                                |
+| `GATEWAY_SECRET`            | Another unique secret of at least 32 characters. Use the same value in Vercel |
+| `STORAGE_PROVIDER`          | `s3_compatible`                                                               |
+| `STORAGE_S3_ENDPOINT`       | Neon branch storage endpoint from Connect → Storage                           |
+| `STORAGE_S3_REGION`         | Exact S3 signing region supplied by Neon                                      |
+| `STORAGE_S3_BUCKET`         | `ordra-documents` private bucket                                              |
+| `STORAGE_ACCESS_KEY_ID`     | Neon credential `token_id`                                                    |
+| `STORAGE_SECRET_ACCESS_KEY` | Neon credential `s3_secret_access_key`                                        |
+| `PAYMENT_GATEWAY_PROVIDER`  | `disabled` until billing is separately configured and tested                  |
 
 Render supplies `PORT`; do not set it manually. `REDIS_URL` is not required by
 the current API. Save the Render service's HTTPS URL for Vercel. Check that
@@ -135,8 +136,10 @@ after Render is healthy:
 | -------------------------- | ------------------------------------------- |
 | `NEXT_PUBLIC_API_BASE_URL` | `https://<render-service>.onrender.com/api` |
 | `SITE_URL`                 | `https://ordra-erp.vercel.app`              |
+| `GATEWAY_SECRET`           | Same value as in Render                     |
 
-These two variables are public URLs, not secrets. They are baked into the
+`GATEWAY_SECRET` is private, so never add `NEXT_PUBLIC_` to its name. Generate it the
+same way as the provisioning token. The two URLs are public. They are baked into the
 frontend build, so a change requires redeployment. Copy the exact `SITE_URL`
 into Render's `CORS_ALLOWED_ORIGINS`, then redeploy Render if it changed.
 

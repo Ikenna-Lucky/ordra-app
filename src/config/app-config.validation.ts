@@ -16,6 +16,7 @@ const appConfigSchema = z
         'TRUSTED_PROXY_IPS must contain exact proxy IP addresses separated by commas.',
       ),
     TENANT_PROVISIONING_TOKEN: z.string().min(32).optional(),
+    GATEWAY_SECRET: z.string().min(32).optional(),
     ONBOARDING_EMAIL_PROVIDER: z.enum(['disabled', 'gmail']).default('disabled'),
     WORKSPACE_EMAIL_ENABLED: z.enum(['true', 'false']).default('false'),
     RETENTION_CLEANUP_ENABLED: z.enum(['true', 'false']).default('false'),
@@ -88,6 +89,13 @@ const appConfigSchema = z
           code: 'custom',
           path: ['TENANT_PROVISIONING_TOKEN'],
           message: 'TENANT_PROVISIONING_TOKEN is required in production.',
+        });
+      }
+      if (!config.GATEWAY_SECRET) {
+        context.addIssue({
+          code: 'custom',
+          path: ['GATEWAY_SECRET'],
+          message: 'GATEWAY_SECRET is required in production.',
         });
       }
       for (const origin of (config.CORS_ALLOWED_ORIGINS ?? '')

@@ -47,6 +47,7 @@ import { WorkersModule } from './workers/workers.module';
             'req.headers.authorization',
             'req.headers.cookie',
             'req.headers["x-ordra-provisioning-token"]',
+            'req.headers["x-ordra-gateway-secret"]',
             'res.headers["set-cookie"]',
           ],
           censor: '[REDACTED]',

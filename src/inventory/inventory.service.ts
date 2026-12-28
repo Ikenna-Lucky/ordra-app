@@ -820,11 +820,24 @@ export class InventoryService {
         throw new BadRequestException('Only draft or counting stock counts can be recorded.');
       }
 
-      const varianceQty = physicalQty.minus(line.systemQtySnapshot);
+      // Stock may have moved since the count was opened, so compare with what we have now.
+      const balance = await tx.stockBalance.findUnique({
+        where: {
+          AND: warehouseRecordWhere(context),
+          tenantId_productId_warehouseId: {
+            tenantId: context.tenantId,
+            productId: line.productId,
+            warehouseId: line.stockCount.warehouseId,
+          },
+        },
+      });
+      const systemQtySnapshot = balance?.onHandQty ?? DECIMAL_ZERO;
+      const varianceQty = physicalQty.minus(systemQtySnapshot);
 
       const updatedLine = await tx.stockCountLine.update({
         where: { AND: countLineWhere(context), id: line.id },
         data: {
+          systemQtySnapshot,
           physicalQty,
           varianceQty,
           reason: dto.reason,
@@ -851,6 +864,7 @@ export class InventoryService {
           metadata: {
             stockCountId: countId,
             productId: line.productId,
+            systemQty: systemQtySnapshot.toString(),
             physicalQty: physicalQty.toString(),
             varianceQty: varianceQty.toString(),
           },

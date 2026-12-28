@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, HttpException, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Request, Response } from 'express';
+import { visitorIp } from '../common/visitor-ip';
 import { PrismaService } from '../database/prisma.service';
 
 @Injectable()
@@ -16,9 +17,8 @@ export class LoginThrottleGuard implements CanActivate {
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const tenant =
       !platform && typeof body?.tenantSlug === 'string' ? body.tenantSlug.trim().toLowerCase() : '';
-    // Express only accepts forwarded addresses from the explicitly trusted proxies.
     const buckets = [
-      { identity: ['ip', request.ip ?? request.socket.remoteAddress ?? 'unknown'], limit: 100 },
+      { identity: ['ip', visitorIp(request)], limit: 100 },
       ...(email ? [{ identity: ['account', realm, tenant, email], limit: 10 }] : []),
     ];
     const results = await this.prisma.$transaction(async (tx) => {
