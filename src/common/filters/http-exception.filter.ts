@@ -1,4 +1,12 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  Catch,
+  ConflictException,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Request, Response } from 'express';
 
 const DEFAULT_ERROR_MESSAGES: Record<number, string> = {
@@ -10,9 +18,12 @@ const DEFAULT_ERROR_MESSAGES: Record<number, string> = {
   [HttpStatus.INTERNAL_SERVER_ERROR]: 'Internal server error.',
 };
 
+const REPEATED_FIELDS: Record<string, string> = { code: 'code', name: 'name', sku: 'SKU' };
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
-  catch(exception: unknown, host: ArgumentsHost) {
+  catch(error: unknown, host: ArgumentsHost) {
+    const exception = this.isRepeatedRecord(error) ? this.repeatedRecord(error) : error;
     const ctx = host.switchToHttp();
     const request = ctx.getRequest<Request>();
     const response = ctx.getResponse<Response>();
@@ -34,6 +45,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
       details: normalized.details,
       path: request.originalUrl ?? request.url,
       timestamp: new Date().toISOString(),
+    });
+  }
+
+  // P2002 is Prisma's code for a value that must be unique but is already saved.
+  private isRepeatedRecord(error: unknown): error is Prisma.PrismaClientKnownRequestError {
+    return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+  }
+
+  private repeatedRecord(error: Prisma.PrismaClientKnownRequestError) {
+    const target = error.meta?.target;
+    const field = Array.isArray(target)
+      ? target.map((column) => REPEATED_FIELDS[String(column)]).find(Boolean)
+      : undefined;
+
+    return new ConflictException({
+      code: 'ALREADY_EXISTS',
+      message: field
+        ? `This ${field} is already used. Enter a different ${field}.`
+        : 'This record already exists. Check the details and try again.',
     });
   }
 
