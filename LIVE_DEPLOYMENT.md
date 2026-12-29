@@ -1,7 +1,7 @@
 # Ordra first live deployment
 
 This runbook is for an invite-only first live test. Do not copy
-the local `ordra_dev` database or run `prisma:seed:demo` against Neon. The database,
+the local `ordra_dev` database to Neon. The database,
 object store, API and website are separate services. Store credentials in provider
 dashboards, never in Git or the frontend.
 

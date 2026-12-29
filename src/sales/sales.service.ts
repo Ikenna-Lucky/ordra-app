@@ -43,6 +43,7 @@ import {
   StockReservation,
   StockReservationStatus,
 } from '@prisma/client';
+import { startOfDay, startOfNextDay } from '../common/accounting-date';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { nextDocumentReference } from '../common/document-sequences';
 import { documentLocalizationSnapshot } from '../common/document-localization';
@@ -211,7 +212,7 @@ export class SalesService {
           AND: invoiceWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
-          dueDate: { lt: query.asOfDate ? new Date(query.asOfDate) : new Date() },
+          dueDate: { lt: startOfDay(query.asOfDate ? new Date(query.asOfDate) : new Date()) },
           status: { notIn: ['CANCELLED', 'REVERSED'] },
         },
       }),
@@ -2367,7 +2368,7 @@ export class SalesService {
 
     const filter = {
       ...(startDate ? { gte: startDate } : {}),
-      ...(endDate ? { lte: endDate } : {}),
+      ...(query.endDate ? { lt: startOfNextDay(query.endDate) } : {}),
     };
 
     return {

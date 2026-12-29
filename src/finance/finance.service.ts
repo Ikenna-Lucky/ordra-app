@@ -14,6 +14,7 @@ import {
   Prisma,
   SupplierPaymentStatus,
 } from '@prisma/client';
+import { startOfNextDay } from '../common/accounting-date';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
 import { postingTransaction } from '../idempotency/posting-transaction';
@@ -30,7 +31,11 @@ import { MatchBankStatementLineDto } from './dto/match-bank-statement-line.dto';
 import { ReverseBankReconciliationMatchDto } from './dto/reverse-bank-reconciliation-match.dto';
 import { ReverseJournalDto } from './dto/reverse-journal.dto';
 import { SetPostingAccountDto } from './dto/set-posting-account.dto';
-import { POSTING_ACCOUNT_REQUIREMENTS, postingAccountRequirement, PostingAccountRole } from './posting-account-requirements';
+import {
+  POSTING_ACCOUNT_REQUIREMENTS,
+  postingAccountRequirement,
+  PostingAccountRole,
+} from './posting-account-requirements';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -130,7 +135,9 @@ export class FinanceService {
         throw new BadRequestException('Choose an active posting account in this workspace.');
       }
       if (account.accountType !== requirement.accountType) {
-        throw new BadRequestException(`${requirement.name} requires a ${requirement.accountType} account.`);
+        throw new BadRequestException(
+          `${requirement.name} requires a ${requirement.accountType} account.`,
+        );
       }
 
       const previous = await tx.financePostingAccountMapping.findUnique({
@@ -150,7 +157,11 @@ export class FinanceService {
             action: 'FINANCE_POSTING_ACCOUNT_MAPPED',
             entityType: 'FinancePostingAccountMapping',
             entityId: `${context.tenantId}:${role}`,
-            metadata: { role, previousAccountId: previous?.accountId ?? null, accountId: account.id },
+            metadata: {
+              role,
+              previousAccountId: previous?.accountId ?? null,
+              accountId: account.id,
+            },
           },
         });
       }
@@ -317,11 +328,7 @@ export class FinanceService {
     };
   }
 
-  async getAccountLedger(
-    context: TenantContext,
-    accountId: string,
-    query: LedgerReportQueryDto,
-  ) {
+  async getAccountLedger(context: TenantContext, accountId: string, query: LedgerReportQueryDto) {
     const range = this.buildLedgerReportDateRange(query);
     const account = await this.prisma.chartAccount.findFirst({
       where: { id: accountId, tenantId: context.tenantId },
@@ -331,21 +338,23 @@ export class FinanceService {
       throw new NotFoundException('Ledger account not found for this tenant.');
     }
 
-    const openingBalance = await this.prisma.journalLine.aggregate({
-      where: {
-        tenantId: context.tenantId,
-        accountId,
-        journal: {
+    // With no start date, every entry is listed below, so we start from zero.
+    let openingBalanceMinor = 0;
+    if (query.startDate) {
+      const earlier = await this.prisma.journalLine.aggregate({
+        where: {
           tenantId: context.tenantId,
-          status: JournalStatus.POSTED,
-          ...(query.startDate ? { journalDate: { lt: new Date(query.startDate) } } : {}),
+          accountId,
+          journal: {
+            tenantId: context.tenantId,
+            status: JournalStatus.POSTED,
+            journalDate: { lt: new Date(query.startDate) },
+          },
         },
-      },
-      _sum: { debitMinor: true, creditMinor: true },
-    });
-
-    const openingBalanceMinor =
-      (openingBalance._sum.debitMinor ?? 0) - (openingBalance._sum.creditMinor ?? 0);
+        _sum: { debitMinor: true, creditMinor: true },
+      });
+      openingBalanceMinor = (earlier._sum.debitMinor ?? 0) - (earlier._sum.creditMinor ?? 0);
+    }
 
     const lines = await this.prisma.journalLine.findMany({
       where: {
@@ -482,7 +491,11 @@ export class FinanceService {
   async createBankStatement(context: TenantContext, dto: CreateBankStatementDto) {
     const periodStart = new Date(dto.periodStart);
     const periodEnd = new Date(dto.periodEnd);
-    this.assertDateOrder(periodStart, periodEnd, 'Bank statement period end cannot be before start.');
+    this.assertDateOrder(
+      periodStart,
+      periodEnd,
+      'Bank statement period end cannot be before start.',
+    );
     const reference = dto.reference.toUpperCase();
 
     return postingTransaction(this.prisma, context, async (tx) => {
@@ -579,7 +592,9 @@ export class FinanceService {
 
         const remainingLineAmount = line.amountMinor - line.matchedAmountMinor;
         if (dto.amountMinor > remainingLineAmount) {
-          throw new BadRequestException('Match amount exceeds remaining bank statement line amount.');
+          throw new BadRequestException(
+            'Match amount exceeds remaining bank statement line amount.',
+          );
         }
 
         await this.assertMatchablePayment(context, line, dto, tx);
@@ -684,21 +699,15 @@ export class FinanceService {
 
         await this.refreshBankStatementStatus(context, match.statementLine.bankStatementId, tx);
 
-        await this.recordFinanceAudit(
-          tx,
-          context,
-          match.id,
-          'BANK_RECONCILIATION_MATCH_REVERSED',
-          {
-            bankStatementId: match.statementLine.bankStatementId,
-            bankStatementReference: match.statementLine.bankStatement.reference,
-            statementLineId: match.statementLineId,
-            matchedEntityType: match.matchedEntityType,
-            matchedEntityId: match.matchedEntityId,
-            amountMinor: match.amountMinor,
-            reason: dto.reason,
-          },
-        );
+        await this.recordFinanceAudit(tx, context, match.id, 'BANK_RECONCILIATION_MATCH_REVERSED', {
+          bankStatementId: match.statementLine.bankStatementId,
+          bankStatementReference: match.statementLine.bankStatement.reference,
+          statementLineId: match.statementLineId,
+          matchedEntityType: match.matchedEntityType,
+          matchedEntityId: match.matchedEntityId,
+          amountMinor: match.amountMinor,
+          reason: dto.reason,
+        });
 
         return tx.bankStatement.findFirstOrThrow({
           where: { id: match.statementLine.bankStatementId, tenantId: context.tenantId },
@@ -939,23 +948,11 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, invoice.invoiceDate, tx);
-    const receivablesAccount = await this.findPostingAccount(
-      context,
-      'ACCOUNTS_RECEIVABLE',
-      tx,
-    );
-    const revenueAccount = await this.findPostingAccount(
-      context,
-      'SALES_REVENUE',
-      tx,
-    );
+    const receivablesAccount = await this.findPostingAccount(context, 'ACCOUNTS_RECEIVABLE', tx);
+    const revenueAccount = await this.findPostingAccount(context, 'SALES_REVENUE', tx);
     const vatPayableAccount =
       invoice.taxTotalMinor > 0
-        ? await this.findPostingAccount(
-            context,
-            'TAX_PAYABLE',
-            tx,
-          )
+        ? await this.findPostingAccount(context, 'TAX_PAYABLE', tx)
         : undefined;
 
     // Automatic postings use the tenant's configured account for each ledger role.
@@ -1031,16 +1028,8 @@ export class FinanceService {
     const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
     const cashBankAccount = payment.bankAccountId
       ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
-      : await this.findPostingAccount(
-          context,
-          'CASH_BANK',
-          tx,
-        );
-    const receivablesAccount = await this.findPostingAccount(
-      context,
-      'ACCOUNTS_RECEIVABLE',
-      tx,
-    );
+      : await this.findPostingAccount(context, 'CASH_BANK', tx);
+    const receivablesAccount = await this.findPostingAccount(context, 'ACCOUNTS_RECEIVABLE', tx);
 
     // Receipts settle AR immediately; bank reconciliation will later prove the bank statement match.
     const lines = [
@@ -1101,23 +1090,11 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, creditNote.creditNoteDate, tx);
-    const salesReturnsAccount = await this.findPostingAccount(
-      context,
-      'SALES_RETURNS',
-      tx,
-    );
-    const receivablesAccount = await this.findPostingAccount(
-      context,
-      'ACCOUNTS_RECEIVABLE',
-      tx,
-    );
+    const salesReturnsAccount = await this.findPostingAccount(context, 'SALES_RETURNS', tx);
+    const receivablesAccount = await this.findPostingAccount(context, 'ACCOUNTS_RECEIVABLE', tx);
     const vatPayableAccount =
       creditNote.taxTotalMinor > 0
-        ? await this.findPostingAccount(
-            context,
-            'TAX_PAYABLE',
-            tx,
-          )
+        ? await this.findPostingAccount(context, 'TAX_PAYABLE', tx)
         : undefined;
 
     // Credit notes reduce receivables and reverse the sales/tax effect without touching returned stock.
@@ -1191,24 +1168,10 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, bill.billDate, tx);
-    const purchasesAccount = await this.findPostingAccount(
-      context,
-      'PURCHASES_EXPENSE',
-      tx,
-    );
-    const accountsPayableAccount = await this.findPostingAccount(
-      context,
-      'ACCOUNTS_PAYABLE',
-      tx,
-    );
+    const purchasesAccount = await this.findPostingAccount(context, 'PURCHASES_EXPENSE', tx);
+    const accountsPayableAccount = await this.findPostingAccount(context, 'ACCOUNTS_PAYABLE', tx);
     const inputVatAccount =
-      bill.taxTotalMinor > 0
-        ? await this.findPostingAccount(
-            context,
-            'INPUT_TAX',
-            tx,
-          )
-        : undefined;
+      bill.taxTotalMinor > 0 ? await this.findPostingAccount(context, 'INPUT_TAX', tx) : undefined;
 
     // Supplier bill posting creates the payable only; stock quantity already moved at receipt.
     const lines = [
@@ -1281,18 +1244,10 @@ export class FinanceService {
     }
 
     const period = await this.findOpenPeriodForDate(context, payment.paymentDate, tx);
-    const accountsPayableAccount = await this.findPostingAccount(
-      context,
-      'ACCOUNTS_PAYABLE',
-      tx,
-    );
+    const accountsPayableAccount = await this.findPostingAccount(context, 'ACCOUNTS_PAYABLE', tx);
     const cashBankAccount = payment.bankAccountId
       ? await this.findBankLedgerAccount(context, payment.bankAccountId, tx)
-      : await this.findPostingAccount(
-          context,
-          'CASH_BANK',
-          tx,
-        );
+      : await this.findPostingAccount(context, 'CASH_BANK', tx);
 
     // Supplier payments settle AP immediately; reconciliation later proves the bank statement match.
     const lines = [
@@ -1425,8 +1380,15 @@ export class FinanceService {
       include: { account: true },
     });
     const account = mapping?.account;
-    if (!account || account.tenantId !== context.tenantId || !account.isActive || !account.isPosting) {
-      throw new BadRequestException(`Configure ${requirement.name} in Finance setup before posting.`);
+    if (
+      !account ||
+      account.tenantId !== context.tenantId ||
+      !account.isActive ||
+      !account.isPosting
+    ) {
+      throw new BadRequestException(
+        `Configure ${requirement.name} in Finance setup before posting.`,
+      );
     }
 
     if (account.accountType !== requirement.accountType) {
@@ -1458,7 +1420,9 @@ export class FinanceService {
       !bankAccount.ledgerAccount.isPosting ||
       bankAccount.ledgerAccount.tenantId !== context.tenantId
     ) {
-      throw new BadRequestException('Bank account must be linked to an active posting ledger account.');
+      throw new BadRequestException(
+        'Bank account must be linked to an active posting ledger account.',
+      );
     }
 
     return bankAccount.ledgerAccount;
@@ -1717,18 +1681,12 @@ export class FinanceService {
       startDate.getUTCMonth(),
       startDate.getUTCDate(),
     );
-    const endUtc = Date.UTC(
-      endDate.getUTCFullYear(),
-      endDate.getUTCMonth(),
-      endDate.getUTCDate(),
-    );
+    const endUtc = Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate());
 
     return Math.abs(Math.floor((endUtc - startUtc) / millisecondsPerDay));
   }
 
-  private assertBalancedJournal(
-    lines: Array<{ debitMinor: number; creditMinor: number }>,
-  ) {
+  private assertBalancedJournal(lines: Array<{ debitMinor: number; creditMinor: number }>) {
     const totals = lines.reduce(
       (total, line) => ({
         debitMinor: total.debitMinor + line.debitMinor,
@@ -1834,7 +1792,7 @@ export class FinanceService {
     return {
       journalDate: {
         ...(startDate ? { gte: startDate } : {}),
-        ...(resolvedEndDate ? { lte: resolvedEndDate } : {}),
+        ...(endDate ? { lt: startOfNextDay(endDate) } : {}),
       },
     };
   }

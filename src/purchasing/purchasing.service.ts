@@ -31,7 +31,7 @@ import {
 } from '@prisma/client';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { nextDocumentReference } from '../common/document-sequences';
-import { isEarlierAccountingDate } from '../common/accounting-date';
+import { isEarlierAccountingDate, startOfDay, startOfNextDay } from '../common/accounting-date';
 import { PrismaService } from '../database/prisma.service';
 import { postingTransaction } from '../idempotency/posting-transaction';
 import { FinanceService } from '../finance/finance.service';
@@ -151,7 +151,7 @@ export class PurchasingService {
           AND: supplierBillWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
-          dueDate: { lt: asOfDate },
+          dueDate: { lt: startOfDay(asOfDate) },
           status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
         },
       }),
@@ -259,7 +259,7 @@ export class PurchasingService {
           AND: supplierBillWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
-          dueDate: { lt: asOfDate },
+          dueDate: { lt: startOfDay(asOfDate) },
           status: { notIn: [SupplierBillStatus.CANCELLED, SupplierBillStatus.REVERSED] },
         },
         include: { supplier: true },
@@ -1360,7 +1360,7 @@ export class PurchasingService {
 
     const filter = {
       ...(startDate ? { gte: startDate } : {}),
-      ...(endDate ? { lte: endDate } : {}),
+      ...(query.endDate ? { lt: startOfNextDay(query.endDate) } : {}),
     };
 
     return {

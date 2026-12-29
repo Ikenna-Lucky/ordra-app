@@ -327,10 +327,3 @@ accounting setup were preserved. Products, partners, prices, bank accounts and
 business transactions can be created again when needed; no new demo records
 were seeded into that workspace. A backup was restored successfully in an
 isolated database before deletion, and a reset event records the removed counts.
-
-When demo data is needed again, run `npm run prisma:seed:demo` against a local
-development database after applying migrations. The seed uses the existing
-`ordra-demo` workspace and `local-demo` plan, with USD amounts. It refuses to
-relabel a workspace that still uses another currency. The demo login is
-`owner@ordra-demo.test` with password `password123`; running the seed resets
-that demo account's password. Never use demo credentials in production.
