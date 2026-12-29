@@ -28,6 +28,7 @@ import {
 import {
   CreditNoteStatus,
   CustomerPaymentMethod,
+  CustomerPaymentStatus,
   InvoiceStatus,
   PartnerType,
   Prisma,
@@ -61,6 +62,9 @@ import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
 import { SalesReportQueryDto } from './dto/sales-report-query.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
+
+// A fully credited invoice was posted first, so it still counts as a sale.
+const postedInvoices = [InvoiceStatus.POSTED, InvoiceStatus.CREDITED];
 
 type SalesOrderLineInput = CreateSalesOrderLineDto;
 type ReservationShortage = {
@@ -180,6 +184,7 @@ export class SalesService {
           AND: invoiceWhere(context),
           tenantId: context.tenantId,
           invoiceDate: range.invoiceDate,
+          status: { in: postedInvoices },
         },
         _sum: { grandTotalMinor: true, outstandingMinor: true },
       }),
@@ -188,6 +193,7 @@ export class SalesService {
           AND: customerPaymentWhere(context),
           tenantId: context.tenantId,
           paymentDate: range.paymentDate,
+          status: CustomerPaymentStatus.RECORDED,
         },
         _sum: { amountMinor: true },
       }),
@@ -196,6 +202,7 @@ export class SalesService {
           AND: creditNoteWhere(context),
           tenantId: context.tenantId,
           creditNoteDate: range.creditNoteDate,
+          status: CreditNoteStatus.POSTED,
         },
         _sum: { grandTotalMinor: true },
       }),
@@ -204,7 +211,7 @@ export class SalesService {
           AND: invoiceWhere(context),
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
-          status: { notIn: ['CANCELLED', 'REVERSED'] },
+          status: { in: postedInvoices },
         },
       }),
       this.prisma.invoice.count({
@@ -213,7 +220,7 @@ export class SalesService {
           tenantId: context.tenantId,
           outstandingMinor: { gt: 0 },
           dueDate: { lt: startOfDay(query.asOfDate ? new Date(query.asOfDate) : new Date()) },
-          status: { notIn: ['CANCELLED', 'REVERSED'] },
+          status: { in: postedInvoices },
         },
       }),
       this.prisma.return.count({
@@ -245,6 +252,47 @@ export class SalesService {
     };
   }
 
+  /** Invoiced and collected amounts for this month and the five before it. */
+  async getMonthlySales(context: TenantContext, query: SalesReportQueryDto) {
+    const today = query.asOfDate ? new Date(query.asOfDate) : new Date();
+    const firstDay = (offset: number) =>
+      new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + offset, 1));
+
+    const months = await Promise.all(
+      [-5, -4, -3, -2, -1, 0].map(async (offset) => {
+        const range = { gte: firstDay(offset), lt: firstDay(offset + 1) };
+        const [invoices, payments] = await Promise.all([
+          this.prisma.invoice.aggregate({
+            where: {
+              AND: invoiceWhere(context),
+              tenantId: context.tenantId,
+              invoiceDate: range,
+              status: { in: postedInvoices },
+            },
+            _sum: { grandTotalMinor: true },
+          }),
+          this.prisma.customerPayment.aggregate({
+            where: {
+              AND: customerPaymentWhere(context),
+              tenantId: context.tenantId,
+              paymentDate: range,
+              status: CustomerPaymentStatus.RECORDED,
+            },
+            _sum: { amountMinor: true },
+          }),
+        ]);
+
+        return {
+          month: range.gte.toISOString().slice(0, 7),
+          invoicedMinor: invoices._sum.grandTotalMinor ?? 0,
+          collectedMinor: payments._sum.amountMinor ?? 0,
+        };
+      }),
+    );
+
+    return { months };
+  }
+
   async getReceivablesAging(context: TenantContext, query: SalesReportQueryDto) {
     const asOfDate = query.asOfDate ? new Date(query.asOfDate) : new Date();
     const invoices = await this.prisma.invoice.findMany({
@@ -252,7 +300,7 @@ export class SalesService {
         AND: invoiceWhere(context),
         tenantId: context.tenantId,
         outstandingMinor: { gt: 0 },
-        status: { notIn: ['CANCELLED', 'REVERSED'] },
+        status: { in: postedInvoices },
       },
       include: { customer: true },
       orderBy: [{ dueDate: 'asc' }, { invoiceDate: 'asc' }],

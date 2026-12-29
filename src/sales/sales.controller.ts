@@ -27,6 +27,12 @@ export class SalesController {
     return this.sales.getSalesControlSummary(tenantContextFromRequest(request), query);
   }
 
+  @Get('reports/monthly')
+  @RequirePermission('sales.orders.read')
+  getMonthlySales(@Req() request: Request, @Query() query: SalesReportQueryDto) {
+    return this.sales.getMonthlySales(tenantContextFromRequest(request), query);
+  }
+
   @Get('reports/receivables-aging')
   @RequirePermission('sales.orders.read')
   getReceivablesAging(@Req() request: Request, @Query() query: SalesReportQueryDto) {

@@ -273,6 +273,7 @@ run('Location access through the API (PostgreSQL)', () => {
         data: {
           tenantId,
           reference: `INV-${index}`,
+          status: 'POSTED',
           salesOrderId: order.id,
           dispatchId: dispatch.id,
           customerId,
@@ -454,6 +455,8 @@ run('Location access through the API (PostgreSQL)', () => {
       orderCount: 1,
       invoicedMinor: 100,
     });
+    const { months } = (await request('/sales/reports/monthly')).body as { months: object[] };
+    expect(months.at(-1)).toMatchObject({ invoicedMinor: 100, collectedMinor: 0 });
     expect((await request('/sales/reports/receivables-aging')).body).toMatchObject({
       totalOutstandingMinor: 100,
     });
