@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import {
   BackgroundJob,
+  BackgroundJobStatus,
   BackgroundJobType,
   ExportJobStatus,
   ExportType,
@@ -17,6 +18,8 @@ import { assertAllLocations, membershipLocationAccess } from '../tenancy/locatio
 @Injectable()
 export class ExportWorkerService implements OnModuleInit {
   private readonly exportExpiryDays = 7;
+  // A large export may read for 5 minutes and still has to upload its file.
+  private readonly interruptedAfterMs = 15 * 60 * 1000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -36,6 +39,29 @@ export class ExportWorkerService implements OnModuleInit {
       const message = error instanceof Error ? error.message : 'Unknown export worker failure.';
       await this.markExportJobFailed(job, message);
       throw error;
+    }
+  }
+
+  /** If the server stops during an export, nothing else will finish it. */
+  async failInterruptedExports() {
+    const errorMessage = 'This export was interrupted. Please request it again.';
+    const interrupted = await this.prisma.backgroundJob.findMany({
+      where: {
+        jobType: BackgroundJobType.EXPORT,
+        status: BackgroundJobStatus.RUNNING,
+        startedAt: { lt: new Date(Date.now() - this.interruptedAfterMs) },
+      },
+    });
+
+    for (const job of interrupted) {
+      await this.prisma.$transaction(async (tx) => {
+        // It may have finished since we looked.
+        const changed = await tx.backgroundJob.updateMany({
+          where: { id: job.id, status: BackgroundJobStatus.RUNNING },
+          data: { status: BackgroundJobStatus.FAILED, finishedAt: new Date(), errorMessage },
+        });
+        if (changed.count) await this.markExportJobFailed(job, errorMessage, tx);
+      });
     }
   }
 
@@ -265,14 +291,18 @@ export class ExportWorkerService implements OnModuleInit {
     });
   }
 
-  private async markExportJobFailed(job: BackgroundJob, errorMessage: string) {
+  private async markExportJobFailed(
+    job: BackgroundJob,
+    errorMessage: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     if (!job.tenantId) {
       return;
     }
 
     const tenantId = job.tenantId;
 
-    await this.prisma.exportJob.updateMany({
+    await db.exportJob.updateMany({
       where: {
         jobId: job.id,
         tenantId,
@@ -283,7 +313,7 @@ export class ExportWorkerService implements OnModuleInit {
       },
     });
 
-    await this.prisma.auditEvent.create({
+    await db.auditEvent.create({
       data: {
         tenantId,
         userId: job.createdByUserId,

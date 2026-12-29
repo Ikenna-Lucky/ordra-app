@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { BackgroundJobType } from '@prisma/client';
 import { WorkersService } from '../workers/workers.service';
+import { ExportWorkerService } from './export-worker.service';
 
 @Injectable()
 export class ExportRunnerService implements OnModuleInit, OnModuleDestroy {
@@ -8,7 +9,10 @@ export class ExportRunnerService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running = false;
 
-  constructor(private readonly workers: WorkersService) {}
+  constructor(
+    private readonly workers: WorkersService,
+    private readonly exports: ExportWorkerService,
+  ) {}
 
   onModuleInit() {
     this.timer = setInterval(() => void this.drainQueuedExports(), 5_000);
@@ -23,6 +27,7 @@ export class ExportRunnerService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
+      await this.exports.failInterruptedExports();
       for (let processed = 0; processed < 10; processed += 1) {
         const result = await this.workers.runNextQueuedJob([BackgroundJobType.EXPORT]);
         if (!result.processed) break;

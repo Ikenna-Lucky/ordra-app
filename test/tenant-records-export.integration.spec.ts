@@ -94,6 +94,55 @@ run('Tenant business-record export (PostgreSQL)', () => {
     }
   });
 
+  it('marks an interrupted export as failed and leaves the others alone', async () => {
+    const { id: tenantId } = await prisma.tenant.create({
+      data: { name: 'Interrupted QA', slug: `interrupted-qa-${Date.now()}` },
+    });
+    const start = async (
+      minutesAgo: number,
+      status: 'QUEUED' | 'RUNNING' | 'COMPLETED',
+      jobStatus: 'RUNNING' | 'COMPLETED' = 'RUNNING',
+    ) => {
+      const job = await prisma.backgroundJob.create({
+        data: {
+          tenantId,
+          jobType: 'EXPORT',
+          status: jobStatus,
+          startedAt: new Date(Date.now() - minutesAgo * 60_000),
+        },
+      });
+      const { id } = await prisma.exportJob.create({
+        data: { tenantId, exportType: 'TENANT_EXPORT', subject: 'QA', status, jobId: job.id },
+      });
+      return id;
+    };
+    const stopped = await start(16, 'RUNNING');
+    const stoppedEarly = await start(16, 'QUEUED');
+    const working = await start(14, 'RUNNING');
+    const finished = await start(16, 'COMPLETED', 'COMPLETED');
+
+    const db = prisma as never;
+    const worker = new ExportWorkerService(db, {} as never, {} as never, {} as never);
+    await worker.failInterruptedExports();
+    await worker.failInterruptedExports();
+
+    const read = async (id: string) => {
+      const saved = await prisma.exportJob.findUniqueOrThrow({
+        where: { id },
+        include: { job: true },
+      });
+      return [saved.status, saved.job.status, saved.job.errorMessage];
+    };
+    const interrupted = 'This export was interrupted. Please request it again.';
+    expect(await read(stopped)).toEqual(['FAILED', 'FAILED', interrupted]);
+    expect(await read(stoppedEarly)).toEqual(['FAILED', 'FAILED', interrupted]);
+    expect(await read(working)).toEqual(['RUNNING', 'RUNNING', null]);
+    expect(await read(finished)).toEqual(['COMPLETED', 'COMPLETED', null]);
+    expect(
+      await prisma.auditEvent.count({ where: { tenantId, action: 'EXPORT_JOB_FAILED' } }),
+    ).toBe(2);
+  });
+
   it('persists a queued export and restricts its download to an authorized tenant member', async () => {
     const objects = new Map<string, Buffer>();
     const server = createServer((request, response) => {
