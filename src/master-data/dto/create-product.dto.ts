@@ -1,6 +1,7 @@
 import { MAX_MONEY_MINOR } from '../../common/money';
 import { ProductType } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { allowedProductTypes, productTypeMessage } from './product-types';
 
 export class CreateProductDto {
   @IsString()
@@ -19,7 +20,7 @@ export class CreateProductDto {
   baseUnitId!: string;
 
   @IsOptional()
-  @IsEnum(ProductType)
+  @IsIn(allowedProductTypes, { message: productTypeMessage })
   productType?: ProductType;
 
   @IsOptional()
