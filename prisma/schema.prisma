@@ -682,6 +682,7 @@ model User {
   memberships                 Membership[]
   auditEvents                 AuditEvent[]
   sessions                    Session[]
+  passwordResets              PasswordReset[]
   stockMovements              StockMovement[]
   stockReservations           StockReservation[]
   requestedStockTransfers     StockTransfer[]              @relation("RequestedStockTransfers")
@@ -820,6 +821,18 @@ model Session {
 
   @@index([tenantId, userId])
   @@index([expiresAt])
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model ProductCategory {

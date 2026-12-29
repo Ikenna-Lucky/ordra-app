@@ -8,6 +8,7 @@ import { AccessGuard } from '../src/access/access.guard';
 import { AuditService } from '../src/audit/audit.service';
 import { AuthController } from '../src/auth/auth.controller';
 import { AuthService } from '../src/auth/auth.service';
+import { PasswordResetService } from '../src/auth/password-reset.service';
 import { LoginThrottleGuard } from '../src/auth/login-throttle.guard';
 import { PasswordService } from '../src/auth/password.service';
 import { SessionTokenService } from '../src/auth/session-token.service';
@@ -71,6 +72,7 @@ run('Step 2 security boundaries (PostgreSQL and HTTP)', () => {
           provide: AuthService,
           useValue: new AuthService(db, new AuditService(db), passwords, tokens),
         },
+        { provide: PasswordResetService, useValue: {} },
         { provide: PlatformAuthService, useValue: new PlatformAuthService(db, passwords, tokens) },
         { provide: ReportsService, useValue: new ReportsService(db) },
         { provide: DocumentRendersService, useValue: new DocumentRendersService(db) },

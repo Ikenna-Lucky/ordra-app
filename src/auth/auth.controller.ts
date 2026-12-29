@@ -1,20 +1,42 @@
 import { EndpointPolicy } from '../access/route-policy.guard';
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { AccessRequestThrottleGuard } from '../access-requests/access-request-throttle.guard';
+import { Body, Controller, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthenticatedRequest } from './auth.types';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 import { LoginThrottleGuard } from './login-throttle.guard';
+import { PasswordResetService } from './password-reset.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly passwordResets: PasswordResetService,
+  ) {}
 
   @EndpointPolicy('public')
   @Post('login')
   @UseGuards(LoginThrottleGuard)
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto);
+  }
+
+  @EndpointPolicy('public')
+  @Post('forgot-password')
+  @HttpCode(200)
+  @UseGuards(AccessRequestThrottleGuard)
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.passwordResets.request(dto.email);
+  }
+
+  @EndpointPolicy('public')
+  @Post('reset-password')
+  @HttpCode(200)
+  @UseGuards(AccessRequestThrottleGuard)
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.passwordResets.reset(dto.token, dto.password);
   }
 
   @Get('me')
