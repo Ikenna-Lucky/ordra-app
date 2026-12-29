@@ -1,6 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { ForgotPasswordDto, ResetPasswordDto } from './password-reset.dto';
+import { ChangePasswordDto, ForgotPasswordDto, ResetPasswordDto } from './password-reset.dto';
 
 describe('Password reset input', () => {
   const token = 'a'.repeat(64);
@@ -13,6 +13,17 @@ describe('Password reset input', () => {
 
   it.each([undefined, 'not-an-email', { contains: '@' }])('refuses the email %p', async (email) => {
     expect(await validate(plainToInstance(ForgotPasswordDto, { email }))).toHaveLength(1);
+  });
+
+  it.each([
+    ['old', 'twelve-chars', 0],
+    ['', 'twelve-chars', 1],
+    [undefined, 'twelve-chars', 1],
+    ['old', 'eleven-char', 1],
+    ['old', 'a'.repeat(129), 1],
+  ])('checks both passwords when changing it', async (currentPassword, newPassword, errors) => {
+    const dto = plainToInstance(ChangePasswordDto, { currentPassword, newPassword });
+    expect(await validate(dto)).toHaveLength(errors);
   });
 
   it.each([

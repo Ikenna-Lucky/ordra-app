@@ -132,6 +132,58 @@ run('Forgot password (PostgreSQL)', () => {
     expect(await prisma.passwordReset.count({ where: { userId, usedAt: null } })).toBe(1);
   });
 
+  describe('Change password', () => {
+    // The browser the person is using, and another one in their second workspace.
+    let current: { userId: string; sessionId: string };
+    beforeEach(async () => {
+      const { accessToken } = await login(slugs[0], oldPassword);
+      await login(slugs[1], oldPassword);
+      const session = await auth.findActiveSessionFromAuthorizationHeader(`Bearer ${accessToken}`);
+      current = { userId, sessionId: session!.id };
+    });
+    const openSessions = () =>
+      prisma.session.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
+
+    it('keeps this browser signed in and signs out the others', async () => {
+      const token = await askForLink();
+      await resets.change(current, oldPassword, newPassword);
+
+      expect(await openSessions()).toEqual([{ id: current.sessionId }]);
+      await expect(login(slugs[0], oldPassword)).rejects.toMatchObject({ status: 401 });
+      await expect(login(slugs[1], newPassword)).resolves.toMatchObject({ userId });
+      await expect(resets.reset(token, newPassword)).rejects.toMatchObject({ status: 400 });
+      expect(await prisma.auditEvent.count({ where: { userId, action: 'PASSWORD_CHANGED' } })).toBe(
+        2,
+      );
+      const [notice, link] = await emails();
+      expect(notice.subject).toBe('Your Ordra password was changed');
+      expect(link).toMatchObject({ status: 'SUPERSEDED', body: '' });
+    });
+
+    it('changes nothing when the current password is wrong', async () => {
+      // Not 401: the website signs people out when it gets a 401.
+      await expect(resets.change(current, 'wrong-password', newPassword)).rejects.toMatchObject({
+        status: 400,
+      });
+      expect(await openSessions()).toHaveLength(2);
+      await expect(login(slugs[0], oldPassword)).resolves.toMatchObject({ userId });
+    });
+
+    it('refuses the same password again', async () => {
+      await expect(resets.change(current, oldPassword, oldPassword)).rejects.toMatchObject({
+        status: 400,
+      });
+    });
+
+    it('accepts only one of two changes made together', async () => {
+      const results = await Promise.allSettled([
+        resets.change(current, oldPassword, newPassword),
+        resets.change(current, oldPassword, `${newPassword}-2`),
+      ]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    });
+  });
+
   it('says so when emails are switched off', async () => {
     const config = new ConfigService({ ...settings, ONBOARDING_EMAIL_PROVIDER: 'disabled' });
     const off = new PasswordResetService(prisma as PrismaService, config, passwords);

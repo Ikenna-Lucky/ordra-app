@@ -9,9 +9,7 @@ export class AccessRequestThrottleGuard implements CanActivate {
   async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
-    const key = createHash('sha256')
-      .update(`onboarding:${visitorIp(req)}`)
-      .digest('hex');
+    const key = createHash('sha256').update(this.who(req)).digest('hex');
     const [bucket] = await this.prisma.$queryRaw<Array<{ attempts: number; expiresAt: Date }>>`
       INSERT INTO "LoginThrottle" ("key", "attempts", "expiresAt") VALUES (${key}, 1, CURRENT_TIMESTAMP + INTERVAL '15 minutes')
       ON CONFLICT ("key") DO UPDATE SET "attempts" = CASE WHEN "LoginThrottle"."expiresAt" <= CURRENT_TIMESTAMP THEN 1 ELSE LEAST("LoginThrottle"."attempts" + 1, 1000000) END,
@@ -27,5 +25,8 @@ export class AccessRequestThrottleGuard implements CanActivate {
       );
     }
     return true;
+  }
+  protected who(request: Request) {
+    return `onboarding:${visitorIp(request)}`;
   }
 }

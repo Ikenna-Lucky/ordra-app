@@ -5,7 +5,8 @@ import { AuthenticatedRequest } from './auth.types';
 import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
-import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
+import { ChangePasswordThrottleGuard } from './change-password-throttle.guard';
+import { ChangePasswordDto, ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 import { LoginThrottleGuard } from './login-throttle.guard';
 import { PasswordResetService } from './password-reset.service';
 
@@ -43,6 +44,13 @@ export class AuthController {
   @UseGuards(AuthGuard)
   me(@Req() request: AuthenticatedRequest) {
     return this.auth.getCurrentUserContext(request.auth!.sessionId);
+  }
+
+  @Post('change-password')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, ChangePasswordThrottleGuard)
+  changePassword(@Req() request: AuthenticatedRequest, @Body() dto: ChangePasswordDto) {
+    return this.passwordResets.change(request.auth!, dto.currentPassword, dto.newPassword);
   }
 
   @Post('logout')

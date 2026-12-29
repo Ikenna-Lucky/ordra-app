@@ -2,6 +2,7 @@ import { ExecutionContext } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomInt, randomUUID } from 'node:crypto';
 import { AccessRequestThrottleGuard } from '../src/access-requests/access-request-throttle.guard';
+import { ChangePasswordThrottleGuard } from '../src/auth/change-password-throttle.guard';
 import { LoginThrottleGuard } from '../src/auth/login-throttle.guard';
 import { PrismaService } from '../src/database/prisma.service';
 
@@ -59,6 +60,22 @@ run('Limits for each visitor (PostgreSQL)', () => {
 
     await expect(guard.canActivate(requestFrom(visitor))).rejects.toMatchObject({ status: 429 });
     await expect(guard.canActivate(requestFrom(randomIp()))).resolves.toBe(true);
+  });
+
+  it('blocks a person after 10 password changes without blocking anyone else', async () => {
+    const guard = new ChangePasswordThrottleGuard(prisma as PrismaService);
+    const signedIn = (userId: string) =>
+      ({
+        switchToHttp: () => ({
+          getRequest: () => ({ ip: websiteIp, headers: {}, auth: { userId } }),
+          getResponse: () => ({ setHeader: jest.fn() }),
+        }),
+      }) as unknown as ExecutionContext;
+    const person = randomUUID();
+    for (let i = 0; i < 10; i++) await guard.canActivate(signedIn(person));
+
+    await expect(guard.canActivate(signedIn(person))).rejects.toMatchObject({ status: 429 });
+    await expect(guard.canActivate(signedIn(randomUUID()))).resolves.toBe(true);
   });
 
   it('ignores a visitor address sent with the wrong secret', async () => {
