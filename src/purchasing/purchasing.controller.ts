@@ -4,6 +4,7 @@ import { AccessGuard } from '../access/access.guard';
 import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CancelOrderDto } from '../common/dto/cancel-order.dto';
+import { ReversePaymentDto } from '../common/dto/reverse-payment.dto';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { DecidePurchaseOrderDto } from './dto/decide-purchase-order.dto';
@@ -72,6 +73,21 @@ export class PurchasingController {
   @RequirePermission('purchasing.orders.read')
   getSupplierPayment(@Req() request: Request, @Param('paymentId') paymentId: string) {
     return this.purchasing.getSupplierPayment(tenantContextFromRequest(request), paymentId);
+  }
+
+  @Post('payments/:paymentId/reverse')
+  @RequireIdempotency()
+  @RequirePermission('finance.ledger.manage')
+  reverseSupplierPayment(
+    @Req() request: Request,
+    @Param('paymentId') paymentId: string,
+    @Body() dto: ReversePaymentDto,
+  ) {
+    return this.purchasing.reverseSupplierPayment(
+      tenantContextFromRequest(request),
+      paymentId,
+      dto,
+    );
   }
 
   @Post('supplier-bills/:billId/post')

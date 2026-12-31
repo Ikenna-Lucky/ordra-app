@@ -1,4 +1,5 @@
 import { CancelOrderDto } from '../common/dto/cancel-order.dto';
+import { ReversePaymentDto } from '../common/dto/reverse-payment.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -20,6 +21,7 @@ import {
 } from '../tenancy/location-access';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  BankReconciliationMatchedEntityType,
   PartnerType,
   Prisma,
   PurchaseOrderApprovalDecision,
@@ -589,6 +591,81 @@ export class PurchasingService {
         });
 
         return { supplierBill: updatedBill, payment, journal };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseSupplierPayment(context: TenantContext, paymentId: string, dto: ReversePaymentDto) {
+    return postingTransaction(
+      this.prisma,
+      context,
+      async (tx) => {
+        const payment = await tx.supplierPayment.findFirst({
+          where: { AND: supplierPaymentWhere(context), id: paymentId, tenantId: context.tenantId },
+          include: { allocations: { include: { supplierBill: true } } },
+        });
+
+        if (!payment) {
+          throw new NotFoundException('Supplier payment not found for this tenant.');
+        }
+
+        if (payment.status === SupplierPaymentStatus.VOIDED) {
+          throw new BadRequestException('This payment was already reversed.');
+        }
+
+        const journal = await this.finance.reversePaymentJournal(
+          context,
+          payment,
+          BankReconciliationMatchedEntityType.SUPPLIER_PAYMENT,
+          dto.reason,
+          tx,
+        );
+
+        for (const { amountMinor, supplierBill } of payment.allocations) {
+          const outstandingMinor = supplierBill.outstandingMinor + amountMinor;
+          await tx.supplierBill.update({
+            where: { AND: supplierBillWhere(context), id: supplierBill.id },
+            data: {
+              outstandingMinor,
+              paymentStatus:
+                outstandingMinor === supplierBill.grandTotalMinor
+                  ? SupplierBillPaymentStatus.UNPAID
+                  : SupplierBillPaymentStatus.PARTIALLY_PAID,
+            },
+          });
+
+          await this.recordSupplierBillAudit(
+            tx,
+            context,
+            supplierBill.id,
+            'SUPPLIER_PAYMENT_REVERSED',
+            {
+              supplierBillReference: supplierBill.reference,
+              paymentId: payment.id,
+              paymentReference: payment.reference,
+              journalId: journal.id,
+              journalReference: journal.reference,
+              amountMinor,
+              outstandingMinor,
+              reason: dto.reason,
+            },
+          );
+        }
+
+        // The payment stays on record. It only stops counting.
+        const reversedPayment = await tx.supplierPayment.update({
+          where: { AND: supplierPaymentWhere(context), id: payment.id },
+          data: {
+            status: SupplierPaymentStatus.VOIDED,
+            voidedAt: new Date(),
+            voidedByUserId: context.userId,
+            voidReason: dto.reason,
+          },
+          include: this.supplierPaymentInclude(),
+        });
+
+        return { payment: reversedPayment, journal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );

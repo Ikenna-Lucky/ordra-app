@@ -1,4 +1,5 @@
 import { CancelOrderDto } from '../common/dto/cancel-order.dto';
+import { ReversePaymentDto } from '../common/dto/reverse-payment.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -32,6 +33,7 @@ import {
   CustomerPaymentMethod,
   CustomerPaymentStatus,
   InvoiceStatus,
+  BankReconciliationMatchedEntityType,
   PartnerType,
   Prisma,
   InvoicePaymentStatus,
@@ -1386,6 +1388,75 @@ export class SalesService {
         });
 
         return { invoice: updatedInvoice, payment, journal };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async reverseCustomerPayment(context: TenantContext, paymentId: string, dto: ReversePaymentDto) {
+    return postingTransaction(
+      this.prisma,
+      context,
+      async (tx) => {
+        const payment = await tx.customerPayment.findFirst({
+          where: { AND: customerPaymentWhere(context), id: paymentId, tenantId: context.tenantId },
+          include: { allocations: { include: { invoice: true } } },
+        });
+
+        if (!payment) {
+          throw new NotFoundException('Customer payment not found for this tenant.');
+        }
+
+        if (payment.status === CustomerPaymentStatus.VOIDED) {
+          throw new BadRequestException('This payment was already reversed.');
+        }
+
+        const journal = await this.finance.reversePaymentJournal(
+          context,
+          payment,
+          BankReconciliationMatchedEntityType.CUSTOMER_PAYMENT,
+          dto.reason,
+          tx,
+        );
+
+        for (const { amountMinor, invoice } of payment.allocations) {
+          const outstandingMinor = invoice.outstandingMinor + amountMinor;
+          await tx.invoice.update({
+            where: { AND: invoiceWhere(context), id: invoice.id },
+            data: {
+              outstandingMinor,
+              paymentStatus:
+                outstandingMinor === invoice.grandTotalMinor
+                  ? InvoicePaymentStatus.UNPAID
+                  : InvoicePaymentStatus.PARTIALLY_PAID,
+            },
+          });
+
+          await this.recordInvoiceAudit(tx, context, invoice.id, 'CUSTOMER_PAYMENT_REVERSED', {
+            invoiceReference: invoice.reference,
+            paymentId: payment.id,
+            paymentReference: payment.reference,
+            journalId: journal.id,
+            journalReference: journal.reference,
+            amountMinor,
+            outstandingMinor,
+            reason: dto.reason,
+          });
+        }
+
+        // The payment stays on record. It only stops counting.
+        const reversedPayment = await tx.customerPayment.update({
+          where: { AND: customerPaymentWhere(context), id: payment.id },
+          data: {
+            status: CustomerPaymentStatus.VOIDED,
+            voidedAt: new Date(),
+            voidedByUserId: context.userId,
+            voidReason: dto.reason,
+          },
+          include: this.customerPaymentInclude(),
+        });
+
+        return { payment: reversedPayment, journal };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );

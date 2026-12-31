@@ -935,45 +935,9 @@ export class FinanceService {
           throw new BadRequestException('Journal reference already exists for this tenant.');
         }
 
-        const period = await this.findOpenPeriodForDate(context, reversalDate, tx);
-        const reversalLines = journal.lines.map((line) => ({
-          tenantId: context.tenantId,
-          accountId: line.accountId,
-          debitMinor: line.creditMinor,
-          creditMinor: line.debitMinor,
-          partnerId: line.partnerId,
-          productId: line.productId,
-          memo: line.memo ? `Reversal: ${line.memo}` : `Reversal of ${journal.reference}`,
-        }));
-
-        // Reversal journals preserve history: the original stays posted and this entry offsets it.
-        this.assertBalancedJournal(reversalLines);
-
-        const reversal = await tx.journal.create({
-          data: {
-            tenantId: context.tenantId,
-            reference,
-            journalType: JournalType.REVERSAL,
-            status: JournalStatus.POSTED,
-            sourceType: journal.sourceType,
-            sourceId: journal.sourceId ?? journal.id,
-            journalDate: reversalDate,
-            periodId: period.id,
-            postedAt: new Date(),
-            postedByUserId: context.userId,
-            reversalOfJournalId: journal.id,
-            memo: `Reversal of ${journal.reference}: ${dto.reason}`,
-            lines: { create: reversalLines },
-          },
-          include: this.journalInclude(),
-        });
-
-        await this.recordFinanceAudit(tx, context, reversal.id, 'JOURNAL_REVERSED', {
-          originalJournalId: journal.id,
-          originalReference: journal.reference,
-          reversalReference: reversal.reference,
-          reversalDate: reversal.journalDate.toISOString(),
-          periodId: period.id,
+        const reversal = await this.createReversalJournal(tx, context, journal, {
+          reference,
+          reversalDate,
           reason: dto.reason,
         });
 
@@ -981,6 +945,103 @@ export class FinanceService {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  }
+
+  // Undo the accounts side of a payment. The caller fixes the invoice or bill in the same transaction.
+  async reversePaymentJournal(
+    context: TenantContext,
+    payment: { id: string; paymentDate: Date },
+    matchedEntityType: BankReconciliationMatchedEntityType,
+    reason: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const bankMatch = await tx.bankReconciliationMatch.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        matchedEntityType,
+        matchedEntityId: payment.id,
+        status: BankReconciliationMatchStatus.ACCEPTED,
+      },
+    });
+
+    if (bankMatch) {
+      throw new BadRequestException(
+        'This payment is matched to a bank transaction. Undo the bank match first.',
+      );
+    }
+
+    const journal = await tx.journal.findFirst({
+      where: {
+        tenantId: context.tenantId,
+        sourceType: JournalSourceType.PAYMENT,
+        sourceId: payment.id,
+        journalType: JournalType.AUTOMATIC,
+      },
+      include: { lines: true },
+    });
+
+    if (!journal) {
+      throw new BadRequestException('The accounts entry for this payment was not found.');
+    }
+
+    // Use today, so a closed month stays as it was reported.
+    const today = new Date();
+    return this.createReversalJournal(tx, context, journal, {
+      reference: `${journal.reference}-REV`,
+      reversalDate: payment.paymentDate > today ? payment.paymentDate : today,
+      reason,
+    });
+  }
+
+  private async createReversalJournal(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    journal: Prisma.JournalGetPayload<{ include: { lines: true } }>,
+    { reference, reversalDate, reason }: { reference: string; reversalDate: Date; reason: string },
+  ) {
+    const period = await this.findOpenPeriodForDate(context, reversalDate, tx);
+    const reversalLines = journal.lines.map((line) => ({
+      tenantId: context.tenantId,
+      accountId: line.accountId,
+      debitMinor: line.creditMinor,
+      creditMinor: line.debitMinor,
+      partnerId: line.partnerId,
+      productId: line.productId,
+      memo: line.memo ? `Reversal: ${line.memo}` : `Reversal of ${journal.reference}`,
+    }));
+
+    // Reversal journals preserve history: the original stays posted and this entry offsets it.
+    this.assertBalancedJournal(reversalLines);
+
+    const reversal = await tx.journal.create({
+      data: {
+        tenantId: context.tenantId,
+        reference,
+        journalType: JournalType.REVERSAL,
+        status: JournalStatus.POSTED,
+        sourceType: journal.sourceType,
+        sourceId: journal.sourceId ?? journal.id,
+        journalDate: reversalDate,
+        periodId: period.id,
+        postedAt: new Date(),
+        postedByUserId: context.userId,
+        reversalOfJournalId: journal.id,
+        memo: `Reversal of ${journal.reference}: ${reason}`,
+        lines: { create: reversalLines },
+      },
+      include: this.journalInclude(),
+    });
+
+    await this.recordFinanceAudit(tx, context, reversal.id, 'JOURNAL_REVERSED', {
+      originalJournalId: journal.id,
+      originalReference: journal.reference,
+      reversalReference: reversal.reference,
+      reversalDate: reversal.journalDate.toISOString(),
+      periodId: period.id,
+      reason,
+    });
+
+    return reversal;
   }
 
   async createPostedInvoiceJournal(
@@ -1514,6 +1575,10 @@ export class FinanceService {
         throw new NotFoundException('Customer payment not found for this tenant.');
       }
 
+      if (payment.status === CustomerPaymentStatus.VOIDED) {
+        throw new BadRequestException('This payment was reversed, so it cannot be matched.');
+      }
+
       if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
         throw new BadRequestException('Customer payment belongs to a different bank account.');
       }
@@ -1539,6 +1604,10 @@ export class FinanceService {
 
     if (!payment) {
       throw new NotFoundException('Supplier payment not found for this tenant.');
+    }
+
+    if (payment.status === SupplierPaymentStatus.VOIDED) {
+      throw new BadRequestException('This payment was reversed, so it cannot be matched.');
     }
 
     if (payment.bankAccountId && payment.bankAccountId !== line.bankAccountId) {
