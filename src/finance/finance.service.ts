@@ -20,6 +20,7 @@ import { PrismaService } from '../database/prisma.service';
 import { postingTransaction } from '../idempotency/posting-transaction';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
+import { CreateAccountingYearDto } from './dto/create-accounting-year.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import {
   CreateManualJournalDto,
@@ -36,6 +37,8 @@ import {
   postingAccountRequirement,
   PostingAccountRole,
 } from './posting-account-requirements';
+import { financialYearStart, monthlyPeriods } from './monthly-periods';
+import { addStandardAccounts } from './standard-accounts';
 
 type LedgerReportDateRange = {
   journalDate?: Prisma.DateTimeFilter;
@@ -211,6 +214,55 @@ export class FinanceService {
       });
 
       return period;
+    });
+  }
+
+  async addStandardAccounts(context: TenantContext) {
+    return postingTransaction(this.prisma, context, async (tx) => {
+      const result = await addStandardAccounts(tx, context.tenantId);
+      if (result.accountsAdded || result.rolesConnected)
+        await this.recordFinanceAudit(
+          tx,
+          context,
+          context.tenantId,
+          'STANDARD_ACCOUNTS_ADDED',
+          result,
+        );
+      return result;
+    });
+  }
+
+  // The first time, this creates the current financial year. After that, the next 12 months.
+  async createAccountingYear(context: TenantContext, dto: CreateAccountingYearDto) {
+    return postingTransaction(this.prisma, context, async (tx) => {
+      const lastPeriod = await tx.accountingPeriod.findFirst({
+        where: { tenantId: context.tenantId },
+        orderBy: { periodEnd: 'desc' },
+      });
+      const today = new Date();
+      let start: Date;
+
+      if (lastPeriod) {
+        const oneYearAhead = new Date(today);
+        oneYearAhead.setUTCFullYear(oneYearAhead.getUTCFullYear() + 1);
+        if (lastPeriod.periodEnd > oneYearAhead)
+          throw new BadRequestException('Your periods already cover the next 12 months.');
+        start = startOfNextDay(lastPeriod.periodEnd.toISOString());
+      } else {
+        if (!dto.startMonth)
+          throw new BadRequestException('Choose the month your financial year starts.');
+        start = financialYearStart(dto.startMonth, today);
+      }
+
+      const periods = monthlyPeriods(start);
+      await tx.accountingPeriod.createMany({
+        data: periods.map((period) => ({ ...period, tenantId: context.tenantId })),
+      });
+      await this.recordFinanceAudit(tx, context, context.tenantId, 'ACCOUNTING_YEAR_CREATED', {
+        firstPeriod: periods[0].name,
+        lastPeriod: periods[periods.length - 1].name,
+      });
+      return { periodsAdded: periods.length };
     });
   }
 

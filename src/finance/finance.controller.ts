@@ -6,6 +6,7 @@ import { RequireAllLocations } from '../common/decorators/require-all-locations.
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { BankMatchSuggestionQueryDto } from './dto/bank-match-suggestion-query.dto';
+import { CreateAccountingYearDto } from './dto/create-accounting-year.dto';
 import { CreateAccountingPeriodDto } from './dto/create-accounting-period.dto';
 import { CreateBankStatementDto } from './dto/create-bank-statement.dto';
 import { CreateManualJournalDto } from './dto/create-manual-journal.dto';
@@ -28,6 +29,12 @@ export class FinanceController {
     return this.finance.listPostingAccountReadiness(tenantContextFromRequest(request));
   }
 
+  @Post('setup/standard-accounts')
+  @RequirePermission('finance.ledger.manage')
+  addStandardAccounts(@Req() request: Request) {
+    return this.finance.addStandardAccounts(tenantContextFromRequest(request));
+  }
+
   @Put('setup/posting-accounts/:role')
   @RequirePermission('finance.ledger.manage')
   setPostingAccount(
@@ -48,6 +55,12 @@ export class FinanceController {
   @RequirePermission('finance.ledger.manage')
   createAccountingPeriod(@Req() request: Request, @Body() dto: CreateAccountingPeriodDto) {
     return this.finance.createAccountingPeriod(tenantContextFromRequest(request), dto);
+  }
+
+  @Post('periods/year')
+  @RequirePermission('finance.ledger.manage')
+  createAccountingYear(@Req() request: Request, @Body() dto: CreateAccountingYearDto) {
+    return this.finance.createAccountingYear(tenantContextFromRequest(request), dto);
   }
 
   @Post('periods/:periodId/lock')

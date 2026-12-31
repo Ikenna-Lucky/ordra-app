@@ -21,6 +21,8 @@ import {
   TenantRetentionSubject,
   TenantSubscriptionStatus,
 } from '@prisma/client';
+import { startOfDay } from '../common/accounting-date';
+import { POSTING_ACCOUNT_REQUIREMENTS } from '../finance/posting-account-requirements';
 import { paginatedResponse, paginationFromQuery } from '../common/pagination';
 import { effectivePlanPrice } from '../common/platform-billing-pricing';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
@@ -36,6 +38,11 @@ import { visibleReportWhere } from '../reports/report-access';
 import { currentPermissions } from '../access/current-permissions';
 import { documentPermission } from '../document-renders/document-access';
 import { reportPermissions } from '../reports/report-permissions';
+
+// Accounts every business needs before it can post.
+const requiredRoles = POSTING_ACCOUNT_REQUIREMENTS.filter((item) => !item.conditional).map(
+  (item) => item.role,
+);
 
 @Injectable()
 export class OperationsService {
@@ -76,6 +83,8 @@ export class OperationsService {
       reportSnapshots,
       storedFiles,
       storedFileSize,
+      connectedAccounts,
+      currentPeriods,
     ] = await Promise.all([
       this.prisma.membership.count({
         where: { ...tenantWhere, status: MembershipStatus.ACTIVE },
@@ -167,6 +176,17 @@ export class OperationsService {
         where: tenantWhere,
         _sum: { sizeBytes: true },
       }),
+      this.prisma.financePostingAccountMapping.count({
+        where: { ...tenantWhere, role: { in: requiredRoles } },
+      }),
+      this.prisma.accountingPeriod.count({
+        where: {
+          ...tenantWhere,
+          status: { in: [AccountingPeriodStatus.OPEN, AccountingPeriodStatus.REOPENED] },
+          periodStart: { lte: new Date() },
+          periodEnd: { gte: startOfDay(new Date()) },
+        },
+      }),
     ]);
 
     return {
@@ -203,6 +223,8 @@ export class OperationsService {
         openAccountingPeriods,
         lockedAccountingPeriods,
         postedJournals,
+        accountsReady: connectedAccounts === requiredRoles.length,
+        currentPeriodOpen: currentPeriods > 0,
       },
       workload: {
         backgroundJobs: this.backgroundJobStatusCounts(backgroundJobsByStatus),

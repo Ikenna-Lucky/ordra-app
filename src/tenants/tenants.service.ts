@@ -24,6 +24,7 @@ import { AuditService } from '../audit/audit.service';
 import { assertBaseCurrencyOnlyCurrency, tenantCurrencyPolicy } from '../common/currency-policy';
 import { taxCompliancePolicy } from '../common/tax-compliance-policy';
 import { INVITED_BETA_PLAN_CODE } from '../common/invited-beta-plan';
+import { addStandardAccounts } from '../finance/standard-accounts';
 import { PrismaService } from '../database/prisma.service';
 import { TenantContext } from '../tenancy/tenancy.service';
 import { branchWhere, warehouseWhere } from '../tenancy/location-access';
@@ -119,6 +120,8 @@ export class TenantsService {
           nextValue: 1,
         })),
       });
+
+      await addStandardAccounts(tx, tenant.id);
 
       const branch = await tx.branch.create({
         data: {

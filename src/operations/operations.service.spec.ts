@@ -46,6 +46,7 @@ describe('OperationsService', () => {
       invoice: { count: record('invoice', 'count', 10) },
       supplierBill: { count: record('supplierBill', 'count', 11) },
       accountingPeriod: { count: record('accountingPeriod', 'count', 12) },
+      financePostingAccountMapping: { count: record('financePostingAccountMapping', 'count', 5) },
       journal: { count: record('journal', 'count', 13) },
       backgroundJob: {
         groupBy: record('backgroundJob', 'groupBy', [
