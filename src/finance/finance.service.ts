@@ -13,6 +13,7 @@ import {
   JournalType,
   Prisma,
   SupplierPaymentStatus,
+  TaxType,
 } from '@prisma/client';
 import { startOfNextDay } from '../common/accounting-date';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
@@ -1222,25 +1223,36 @@ export class FinanceService {
     const period = await this.findOpenPeriodForDate(context, bill.billDate, tx);
     const purchasesAccount = await this.findPostingAccount(context, 'PURCHASES_EXPENSE', tx);
     const accountsPayableAccount = await this.findPostingAccount(context, 'ACCOUNTS_PAYABLE', tx);
+    // US sales tax can't be claimed back, so it is part of what the goods cost.
+    const salesTax = await tx.supplierBillLine.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        supplierBillId: bill.id,
+        taxCode: { taxType: TaxType.SALES_TAX },
+      },
+      _sum: { taxTotalMinor: true },
+    });
+    const costTaxMinor = salesTax._sum.taxTotalMinor ?? 0;
+    const claimableTaxMinor = bill.taxTotalMinor - costTaxMinor;
     const inputVatAccount =
-      bill.taxTotalMinor > 0 ? await this.findPostingAccount(context, 'INPUT_TAX', tx) : undefined;
+      claimableTaxMinor > 0 ? await this.findPostingAccount(context, 'INPUT_TAX', tx) : undefined;
 
     // Supplier bill posting creates the payable only; stock quantity already moved at receipt.
     const lines = [
       {
         tenantId: context.tenantId,
         accountId: purchasesAccount.id,
-        debitMinor: bill.subtotalMinor,
+        debitMinor: bill.subtotalMinor + costTaxMinor,
         creditMinor: 0,
         partnerId: bill.supplierId,
         memo: `Purchases for supplier bill ${bill.reference}`,
       },
-      ...(bill.taxTotalMinor > 0 && inputVatAccount
+      ...(claimableTaxMinor > 0 && inputVatAccount
         ? [
             {
               tenantId: context.tenantId,
               accountId: inputVatAccount.id,
-              debitMinor: bill.taxTotalMinor,
+              debitMinor: claimableTaxMinor,
               creditMinor: 0,
               partnerId: bill.supplierId,
               memo: `Input VAT for supplier bill ${bill.reference}`,

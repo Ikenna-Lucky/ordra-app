@@ -6,6 +6,7 @@ import {
   documentTotals,
   lineAmountMinor,
 } from '../common/money';
+import { lineTaxMinor } from '../common/line-tax';
 import {
   branchWhere,
   purchaseOrderLineWhere,
@@ -603,7 +604,7 @@ export class PurchasingService {
       await this.assertBranch(context, dto.branchId, tx);
       await this.assertWarehouse(context, dto.warehouseId, tx, dto.branchId);
 
-      const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
+      const lineDrafts = await this.buildLineDrafts(context, dto.lines, orderDate, tx);
       const totals = this.calculateTotals(lineDrafts);
       const currencyCode = await this.tenantTransactionCurrency(context, tx, dto.currencyCode);
 
@@ -669,7 +670,7 @@ export class PurchasingService {
       };
 
       if (dto.lines) {
-        const lineDrafts = await this.buildLineDrafts(context, dto.lines, tx);
+        const lineDrafts = await this.buildLineDrafts(context, dto.lines, orderDate, tx);
         totals = this.calculateTotals(lineDrafts);
 
         await tx.purchaseOrderLine.deleteMany({
@@ -1240,6 +1241,7 @@ export class PurchasingService {
   private async buildLineDrafts(
     context: TenantContext,
     lines: PurchaseOrderLineInput[],
+    orderDate: Date,
     tx: Prisma.TransactionClient,
   ) {
     const drafts = [];
@@ -1263,10 +1265,6 @@ export class PurchasingService {
         throw new NotFoundException('Unit of measure not found for this tenant.');
       }
 
-      if (line.taxCodeId) {
-        await this.assertTaxCode(context, line.taxCodeId, tx);
-      }
-
       const orderedQty = assertStoredQuantity(line.orderedQty);
       const baseQty = await this.toBaseQuantity(
         context,
@@ -1277,6 +1275,13 @@ export class PurchasingService {
         tx,
       );
       const lineSubtotalMinor = lineAmountMinor(line.unitCostMinor, orderedQty);
+      const taxTotalMinor = await lineTaxMinor(
+        tx,
+        context.tenantId,
+        line.taxCodeId,
+        orderDate,
+        lineSubtotalMinor,
+      );
 
       drafts.push({
         tenantId: context.tenantId,
@@ -1288,8 +1293,8 @@ export class PurchasingService {
         unitCostMinor: line.unitCostMinor,
         taxCodeId: line.taxCodeId,
         lineSubtotalMinor,
-        taxTotalMinor: 0,
-        lineTotalMinor: lineSubtotalMinor,
+        taxTotalMinor,
+        lineTotalMinor: lineSubtotalMinor + taxTotalMinor,
       });
     }
 
@@ -1553,20 +1558,6 @@ export class PurchasingService {
 
     if (branchId && warehouse.branchId && warehouse.branchId !== branchId) {
       throw new BadRequestException('Warehouse does not belong to the selected branch.');
-    }
-  }
-
-  private async assertTaxCode(
-    context: TenantContext,
-    taxCodeId: string,
-    tx: Prisma.TransactionClient,
-  ) {
-    const taxCode = await tx.taxCode.findFirst({
-      where: { id: taxCodeId, tenantId: context.tenantId, isActive: true },
-    });
-
-    if (!taxCode) {
-      throw new NotFoundException('Tax code not found for this tenant.');
     }
   }
 

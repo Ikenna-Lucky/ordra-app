@@ -99,6 +99,14 @@ export function allocateMinorAmount(
   return checkedMinor(cumulative - BigInt(allocatedMinor));
 }
 
+// Rounds half a cent up. The rate keeps six decimals, so 8.875% stays exact.
+export function taxAmountMinor(amountMinor: number, ratePercent: Prisma.Decimal.Value) {
+  assertMoneyMinor(amountMinor, 'Taxed amount');
+  return checkedMinor(
+    roundRatio(BigInt(amountMinor) * quantityMicros(ratePercent), 100n * QUANTITY_SCALE),
+  );
+}
+
 type MoneyLine = { lineSubtotalMinor: number; taxTotalMinor: number; lineTotalMinor: number };
 export function documentTotals(lines: MoneyLine[]) {
   return lines.reduce(

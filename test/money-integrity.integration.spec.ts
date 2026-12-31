@@ -154,7 +154,7 @@ run('Money storage and document allocation (PostgreSQL)', () => {
   it('reconciles partial supplier bills to source subtotal and historical tax snapshots', async () => {
     const unitId = await carton(3);
     const order = await purchase(1, 100, unitId);
-    // Tax calculation is a later work package; this fixture represents an existing tax snapshot.
+    // Set by hand so the tax does not divide evenly.
     await prisma.purchaseOrderLine.update({
       where: { id: order.lines[0].id },
       data: { taxTotalMinor: 7, lineTotalMinor: 107 },

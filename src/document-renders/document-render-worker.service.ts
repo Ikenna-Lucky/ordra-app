@@ -231,7 +231,7 @@ export class DocumentRenderWorkerService implements OnModuleInit, OnModuleDestro
         lines: source.lines.map((line) => ({
           description: line.descriptionSnapshot,
           quantity: line.quantity.toString(),
-          totalMinor: line.lineTotalMinor,
+          totalMinor: line.lineSubtotalMinor,
         })),
       };
     }
@@ -256,7 +256,7 @@ export class DocumentRenderWorkerService implements OnModuleInit, OnModuleDestro
         lines: source.lines.map((line) => ({
           description: line.descriptionSnapshot,
           quantity: line.orderedQty.toString(),
-          totalMinor: line.lineTotalMinor,
+          totalMinor: line.lineSubtotalMinor,
         })),
       };
     }

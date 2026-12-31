@@ -7,6 +7,7 @@ import {
   documentTotals,
   lineAmountMinor,
   MAX_MONEY_MINOR,
+  taxAmountMinor,
 } from './money';
 
 describe('Money precision and storage limits', () => {
@@ -26,6 +27,13 @@ describe('Money precision and storage limits', () => {
     expect(lineAmountMinor(100, '0.285001')).toBe(29);
     expect(lineAmountMinor(100, '0.285', 4)).toBe(25);
     expect(() => lineAmountMinor(10, 1, 11)).toThrow('discount');
+  });
+  it('works out tax from an exact rate, rounding half up', () => {
+    expect(taxAmountMinor(10000, '8.875')).toBe(888);
+    expect(taxAmountMinor(10000, '8.874999')).toBe(887);
+    expect(taxAmountMinor(50, 7)).toBe(4);
+    expect(taxAmountMinor(0, 7)).toBe(0);
+    expect(() => taxAmountMinor(MAX_MONEY_MINOR, 101)).toThrow('Calculated amount');
   });
   it('bounds calculated products and totals before persistence', () => {
     expect(lineAmountMinor(MAX_MONEY_MINOR, 1)).toBe(MAX_MONEY_MINOR);

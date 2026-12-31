@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { PartnerType } from '@prisma/client';
+import { PartnerType, TaxType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { assertBaseCurrencyOnlyCurrency } from '../common/currency-policy';
 import { PrismaService } from '../database/prisma.service';
@@ -15,6 +15,7 @@ import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { UpdatePartnerDto } from './dto/update-partner.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateTaxCodeDto } from './dto/update-tax-code.dto';
 
 @Injectable()
 export class MasterDataService {
@@ -201,7 +202,12 @@ export class MasterDataService {
   }
 
   deactivateCustomer(context: TenantContext, customerId: string) {
-    return this.deactivatePartner(context, customerId, ['CUSTOMER', 'BOTH'], 'CUSTOMER_DEACTIVATED');
+    return this.deactivatePartner(
+      context,
+      customerId,
+      ['CUSTOMER', 'BOTH'],
+      'CUSTOMER_DEACTIVATED',
+    );
   }
 
   listSuppliers(context: TenantContext) {
@@ -217,7 +223,12 @@ export class MasterDataService {
   }
 
   deactivateSupplier(context: TenantContext, supplierId: string) {
-    return this.deactivatePartner(context, supplierId, ['SUPPLIER', 'BOTH'], 'SUPPLIER_DEACTIVATED');
+    return this.deactivatePartner(
+      context,
+      supplierId,
+      ['SUPPLIER', 'BOTH'],
+      'SUPPLIER_DEACTIVATED',
+    );
   }
 
   listChartAccounts(context: TenantContext) {
@@ -269,13 +280,17 @@ export class MasterDataService {
       throw new BadRequestException('effectiveTo cannot be before effectiveFrom.');
     }
 
+    if (dto.taxType === TaxType.EXEMPT ? dto.ratePercent : dto.ratePercent === undefined) {
+      throw new BadRequestException('Enter the tax rate. An exempt code has no rate.');
+    }
+
     const taxCode = await this.prisma.taxCode.create({
       data: {
         tenantId: context.tenantId,
         code: dto.code.toUpperCase(),
         name: dto.name,
         taxType: dto.taxType,
-        rateBasisPoints: dto.rateBasisPoints,
+        ratePercent: dto.ratePercent,
         effectiveFrom,
         effectiveTo,
       },
@@ -288,8 +303,30 @@ export class MasterDataService {
       metadata: {
         code: taxCode.code,
         taxType: taxCode.taxType,
-        rateBasisPoints: taxCode.rateBasisPoints,
+        ratePercent: taxCode.ratePercent?.toString(),
       },
+    });
+
+    return taxCode;
+  }
+
+  // The rate itself never changes, so older orders can always be explained.
+  async updateTaxCode(context: TenantContext, taxCodeId: string, dto: UpdateTaxCodeDto) {
+    const existing = await this.prisma.taxCode.findFirst({
+      where: { id: taxCodeId, tenantId: context.tenantId },
+    });
+    if (!existing) throw new NotFoundException('Tax code not found for this tenant.');
+
+    const taxCode = await this.prisma.taxCode.update({
+      where: { id: existing.id },
+      data: { isActive: dto.isActive },
+    });
+
+    await this.audit.record(context, {
+      action: 'TAX_CODE_UPDATED',
+      entityType: 'TaxCode',
+      entityId: taxCode.id,
+      metadata: { code: taxCode.code, isActive: taxCode.isActive },
     });
 
     return taxCode;

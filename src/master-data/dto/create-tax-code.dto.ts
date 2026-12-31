@@ -2,7 +2,7 @@ import { TaxType } from '@prisma/client';
 import {
   IsDateString,
   IsEnum,
-  IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -23,10 +23,10 @@ export class CreateTaxCodeDto {
   taxType!: TaxType;
 
   @IsOptional()
-  @IsInt()
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 6 })
   @Min(0)
-  @Max(100000)
-  rateBasisPoints?: number;
+  @Max(100)
+  ratePercent?: number;
 
   @IsDateString()
   effectiveFrom!: string;

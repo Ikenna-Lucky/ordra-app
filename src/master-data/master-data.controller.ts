@@ -14,6 +14,7 @@ import { CreateTaxCodeDto } from './dto/create-tax-code.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { UpdatePartnerDto } from './dto/update-partner.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateTaxCodeDto } from './dto/update-tax-code.dto';
 import { MasterDataService } from './master-data.service';
 
 @UseGuards(AccessGuard)
@@ -151,6 +152,16 @@ export class MasterDataController {
   @RequirePermission('master_data.manage')
   createTaxCode(@Req() request: Request, @Body() dto: CreateTaxCodeDto) {
     return this.masterData.createTaxCode(tenantContextFromRequest(request), dto);
+  }
+
+  @Patch('tax-codes/:taxCodeId')
+  @RequirePermission('master_data.manage')
+  updateTaxCode(
+    @Req() request: Request,
+    @Param('taxCodeId') taxCodeId: string,
+    @Body() dto: UpdateTaxCodeDto,
+  ) {
+    return this.masterData.updateTaxCode(tenantContextFromRequest(request), taxCodeId, dto);
   }
 
   @Get('bank-accounts')

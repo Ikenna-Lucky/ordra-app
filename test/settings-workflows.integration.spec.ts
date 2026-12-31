@@ -155,11 +155,13 @@ const databaseUrl = process.env.ORDRA_TEST_DATABASE_URL;
         code: 'QA-TAX',
         name: 'QA sales tax',
         taxType: TaxType.VAT,
-        rateBasisPoints: 750,
+        ratePercent: 7.5,
         effectiveFrom: '2026-01-01',
       });
       expect(await master.listTaxCodes(context)).toEqual(
-        expect.arrayContaining([expect.objectContaining({ id: tax.id, rateBasisPoints: 750 })]),
+        expect.arrayContaining([
+          expect.objectContaining({ id: tax.id, ratePercent: tax.ratePercent }),
+        ]),
       );
       await expect(
         master.createTaxCode(context, {

@@ -270,6 +270,7 @@ enum TenantRetentionSubject {
 
 enum TaxType {
   VAT
+  SALES_TAX
   WITHHOLDING
   EXEMPT
   OTHER
@@ -1080,7 +1081,7 @@ model TaxCode {
   code               String
   name               String
   taxType            TaxType
-  rateBasisPoints    Int?
+  ratePercent        Decimal?            @db.Decimal(9, 6)
   effectiveFrom      DateTime
   effectiveTo        DateTime?
   isActive           Boolean             @default(true)

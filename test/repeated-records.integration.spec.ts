@@ -117,7 +117,7 @@ run('Repeated records through the API (PostgreSQL)', () => {
     [
       'tax code',
       '/master-data/tax-codes',
-      { taxType: 'OTHER', effectiveFrom: '2026-01-01' },
+      { taxType: 'OTHER', ratePercent: 7, effectiveFrom: '2026-01-01' },
       codeUsed,
     ],
     ['price list', '/master-data/price-lists', {}, codeUsed],
