@@ -1,3 +1,4 @@
+import { CancelOrderDto } from '../common/dto/cancel-order.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -747,40 +748,71 @@ export class PurchasingService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string) {
-    return postingTransaction(this.prisma, context, async (tx) => {
-      const order = await tx.purchaseOrder.findFirst({
-        where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
-      });
+  async cancelOrder(context: TenantContext, orderId: string, dto: CancelOrderDto = {}) {
+    return postingTransaction(
+      this.prisma,
+      context,
+      async (tx) => {
+        const order = await tx.purchaseOrder.findFirst({
+          where: { AND: purchaseOrderWhere(context), id: orderId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
 
-      if (!order) {
-        throw new NotFoundException('Purchase order not found for this tenant.');
-      }
+        if (!order) {
+          throw new NotFoundException('Purchase order not found for this tenant.');
+        }
 
-      if (
-        order.status !== PurchaseOrderStatus.DRAFT &&
-        order.status !== PurchaseOrderStatus.AWAITING_APPROVAL
-      ) {
-        throw new BadRequestException(
-          'Only draft or awaiting-approval purchase orders can be cancelled.',
+        const notApprovedYet =
+          order.status === PurchaseOrderStatus.DRAFT ||
+          order.status === PurchaseOrderStatus.AWAITING_APPROVAL;
+
+        if (
+          !notApprovedYet &&
+          order.status !== PurchaseOrderStatus.APPROVED &&
+          order.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED
+        ) {
+          throw new BadRequestException('This order has nothing left to cancel.');
+        }
+
+        if (!notApprovedYet && !dto.reason) {
+          throw new BadRequestException('Enter a reason for cancelling an approved order.');
+        }
+
+        for (const line of order.lines) {
+          await tx.purchaseOrderLine.update({
+            where: { AND: purchaseOrderLineWhere(context), id: line.id },
+            data: { cancelledQty: line.baseQty.minus(line.receivedQty) },
+          });
+        }
+
+        const partArrived = order.lines.some((line) => line.receivedQty.gt(0));
+
+        const updatedOrder = await tx.purchaseOrder.update({
+          where: { AND: purchaseOrderWhere(context), id: order.id },
+          data: {
+            // Whatever arrived still has to be billed, so that order is closed, not cancelled.
+            status: partArrived ? PurchaseOrderStatus.CLOSED : PurchaseOrderStatus.CANCELLED,
+            approvalStatus: notApprovedYet
+              ? PurchaseOrderApprovalStatus.NOT_REQUIRED
+              : order.approvalStatus,
+            cancelledAt: new Date(),
+            cancelReason: dto.reason || null,
+          },
+          include: this.orderInclude(),
+        });
+
+        await this.recordOrderAudit(
+          tx,
+          context,
+          order.id,
+          partArrived ? 'PURCHASE_ORDER_CLOSED' : 'PURCHASE_ORDER_CANCELLED',
+          { reference: updatedOrder.reference, reason: dto.reason || null },
         );
-      }
 
-      const updatedOrder = await tx.purchaseOrder.update({
-        where: { AND: purchaseOrderWhere(context), id: order.id },
-        data: {
-          status: PurchaseOrderStatus.CANCELLED,
-          approvalStatus: PurchaseOrderApprovalStatus.NOT_REQUIRED,
-        },
-        include: this.orderInclude(),
-      });
-
-      await this.recordOrderAudit(tx, context, order.id, 'PURCHASE_ORDER_CANCELLED', {
-        reference: updatedOrder.reference,
-      });
-
-      return updatedOrder;
-    });
+        return updatedOrder;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   approveOrder(context: TenantContext, orderId: string, dto: DecidePurchaseOrderDto) {

@@ -1801,6 +1801,8 @@ model SalesOrder {
   subtotalMinor     Int                         @default(0)
   taxTotalMinor     Int                         @default(0)
   grandTotalMinor   Int                         @default(0)
+  cancelledAt       DateTime?
+  cancelReason      String?
   createdByUserId   String?
   createdByUser     User?                       @relation("CreatedSalesOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
   lines             SalesOrderLine[]
@@ -1869,6 +1871,8 @@ model PurchaseOrder {
   subtotalMinor   Int                          @default(0)
   taxTotalMinor   Int                          @default(0)
   grandTotalMinor Int                          @default(0)
+  cancelledAt     DateTime?
+  cancelReason    String?
   createdByUserId String?
   createdByUser   User?                        @relation("CreatedPurchaseOrders", fields: [createdByUserId], references: [id], onDelete: SetNull)
   lines           PurchaseOrderLine[]

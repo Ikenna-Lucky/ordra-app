@@ -1,3 +1,4 @@
+import { CancelOrderDto } from '../common/dto/cancel-order.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -1590,49 +1591,142 @@ export class SalesService {
     });
   }
 
-  async cancelOrder(context: TenantContext, orderId: string) {
-    return postingTransaction(this.prisma, context, async (tx) => {
-      const order = await tx.salesOrder.findFirst({
-        where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
+  async cancelOrder(context: TenantContext, orderId: string, dto: CancelOrderDto = {}) {
+    return postingTransaction(
+      this.prisma,
+      context,
+      async (tx) => {
+        const order = await tx.salesOrder.findFirst({
+          where: { AND: salesOrderWhere(context), id: orderId, tenantId: context.tenantId },
+          include: { lines: true },
+        });
+
+        if (!order) {
+          throw new NotFoundException('Sales order not found for this tenant.');
+        }
+
+        const notApprovedYet =
+          order.status === SalesOrderStatus.DRAFT ||
+          order.status === SalesOrderStatus.AWAITING_APPROVAL;
+
+        if (
+          !notApprovedYet &&
+          order.status !== SalesOrderStatus.APPROVED &&
+          order.status !== SalesOrderStatus.PARTIALLY_FULFILLED
+        ) {
+          throw new BadRequestException('This order has nothing left to cancel.');
+        }
+
+        if (!notApprovedYet && !dto.reason) {
+          throw new BadRequestException('Enter a reason for cancelling an approved order.');
+        }
+
+        await this.releaseOrderStock(tx, context, order);
+
+        for (const line of order.lines) {
+          await tx.salesOrderLine.update({
+            where: { AND: salesOrderLineWhere(context), id: line.id },
+            data: {
+              cancelledQty: line.baseQty.minus(line.dispatchedQty),
+              reservedQty: line.dispatchedQty,
+            },
+          });
+        }
+
+        const partSent = order.lines.some((line) => line.dispatchedQty.gt(0));
+        const hadReservedStock =
+          order.reservationStatus !== SalesOrderReservationStatus.NOT_RESERVED &&
+          order.reservationStatus !== SalesOrderReservationStatus.SHORTAGE;
+
+        const updatedOrder = await tx.salesOrder.update({
+          where: { AND: salesOrderWhere(context), id: order.id },
+          data: {
+            // Whatever was sent still stands, so that order is finished, not cancelled.
+            status: partSent ? SalesOrderStatus.FULFILLED : SalesOrderStatus.CANCELLED,
+            approvalStatus: notApprovedYet
+              ? SalesOrderApprovalStatus.NOT_REQUIRED
+              : order.approvalStatus,
+            reservationStatus: hadReservedStock
+              ? SalesOrderReservationStatus.RELEASED
+              : SalesOrderReservationStatus.NOT_RESERVED,
+            cancelledAt: new Date(),
+            cancelReason: dto.reason || null,
+          },
+          include: this.orderInclude(),
+        });
+
+        await this.recordOrderAudit(tx, context, order.id, 'SALES_ORDER_CANCELLED', {
+          reference: order.reference,
+          reason: dto.reason || null,
+          partSent,
+        });
+
+        return updatedOrder;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  // Give back the stock an order is still holding.
+  private async releaseOrderStock(
+    tx: Prisma.TransactionClient,
+    context: TenantContext,
+    order: { id: string; reference: string },
+  ) {
+    const reservations = await tx.stockReservation.findMany({
+      where: {
+        AND: warehouseRecordWhere(context),
+        tenantId: context.tenantId,
+        sourceType: 'sales_order',
+        sourceId: order.id,
+        status: { in: [StockReservationStatus.ACTIVE, StockReservationStatus.PARTIALLY_RELEASED] },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    for (const reservation of reservations) {
+      const heldQty = reservation.quantity
+        .minus(reservation.releasedQty)
+        .minus(reservation.consumedQty);
+
+      const { count } = await tx.stockBalance.updateMany({
+        where: {
+          AND: warehouseRecordWhere(context),
+          tenantId: context.tenantId,
+          productId: reservation.productId,
+          warehouseId: reservation.warehouseId,
+          reservedQty: { gte: heldQty },
+        },
+        data: { reservedQty: { decrement: heldQty }, version: { increment: 1 } },
       });
 
-      if (!order) {
-        throw new NotFoundException('Sales order not found for this tenant.');
+      if (count !== 1) {
+        throw new BadRequestException('Reserved stock does not match this order. Nothing changed.');
       }
 
-      if (
-        order.status !== SalesOrderStatus.DRAFT &&
-        order.status !== SalesOrderStatus.AWAITING_APPROVAL
-      ) {
-        throw new BadRequestException('Only draft or awaiting approval orders can be cancelled.');
-      }
-
-      const updatedOrder = await tx.salesOrder.update({
-        where: { AND: salesOrderWhere(context), id: order.id },
+      await tx.stockReservation.update({
+        where: { AND: warehouseRecordWhere(context), id: reservation.id },
         data: {
-          status: SalesOrderStatus.CANCELLED,
-        },
-        include: {
-          customer: true,
-          branch: true,
-          warehouse: true,
-          lines: { include: { product: true, unit: true, taxCode: true } },
+          releasedQty: reservation.releasedQty.plus(heldQty),
+          status: StockReservationStatus.RELEASED,
+          releasedAt: new Date(),
         },
       });
 
-      await tx.auditEvent.create({
+      await tx.stockMovement.create({
         data: {
           tenantId: context.tenantId,
-          userId: context.userId,
-          action: 'SALES_ORDER_CANCELLED',
-          entityType: 'SalesOrder',
-          entityId: order.id,
-          metadata: { reference: order.reference },
+          productId: reservation.productId,
+          warehouseId: reservation.warehouseId,
+          movementType: StockMovementType.RESERVATION_RELEASE,
+          quantityDelta: heldQty.negated(),
+          sourceType: 'sales_order',
+          sourceId: order.id,
+          reason: `Sales order ${order.reference} cancelled.`,
+          postedByUserId: context.userId,
         },
       });
-
-      return updatedOrder;
-    });
+    }
   }
 
   async reserveApprovedOrder(context: TenantContext, orderId: string) {

@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { AccessGuard } from '../access/access.guard';
 import { RequireIdempotency } from '../idempotency/require-idempotency.decorator';
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
+import { CancelOrderDto } from '../common/dto/cancel-order.dto';
 import { tenantContextFromRequest } from '../tenancy/request-context';
 import { CreateCustomerReturnDto } from './dto/create-customer-return.dto';
 import { CreateSalesOrderDto } from './dto/create-sales-order.dto';
@@ -83,8 +84,12 @@ export class SalesController {
   @Post('orders/:orderId/cancel')
   @RequireIdempotency()
   @RequirePermission('sales.orders.manage')
-  cancelOrder(@Req() request: Request, @Param('orderId') orderId: string) {
-    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId);
+  cancelOrder(
+    @Req() request: Request,
+    @Param('orderId') orderId: string,
+    @Body() dto: CancelOrderDto,
+  ) {
+    return this.sales.cancelOrder(tenantContextFromRequest(request), orderId, dto);
   }
 
   @Post('orders/:orderId/approve')
