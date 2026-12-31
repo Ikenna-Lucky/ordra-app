@@ -1,5 +1,10 @@
 import { CancelOrderDto } from '../common/dto/cancel-order.dto';
 import { ReversePaymentDto } from '../common/dto/reverse-payment.dto';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
+import {
+  PurchaseOrderView,
+  SearchPurchaseOrdersQueryDto,
+} from './dto/search-purchase-orders-query.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -66,6 +71,21 @@ type PurchasingReportDateRange = {
   paymentDate?: Prisma.DateTimeFilter;
 };
 const DECIMAL_ZERO = new Prisma.Decimal(0);
+
+// What each filter on the purchase orders page shows.
+const purchaseOrderViewWhere: Record<PurchaseOrderView, Prisma.PurchaseOrderWhereInput> = {
+  all: {},
+  approve: { status: PurchaseOrderStatus.AWAITING_APPROVAL },
+  receive: {
+    status: { in: [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.PARTIALLY_RECEIVED] },
+  },
+  received: { status: PurchaseOrderStatus.RECEIVED },
+  stopped: {
+    status: {
+      in: [PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.CLOSED, PurchaseOrderStatus.REJECTED],
+    },
+  },
+};
 
 @Injectable()
 export class PurchasingService {
@@ -319,6 +339,47 @@ export class PurchasingService {
       include: this.orderInclude(),
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async searchOrders(context: TenantContext, query: SearchPurchaseOrdersQueryDto) {
+    const pagination = paginationFromQuery(query);
+    const contains = { contains: query.search, mode: Prisma.QueryMode.insensitive };
+    const where: Prisma.PurchaseOrderWhereInput = {
+      tenantId: context.tenantId,
+      AND: [purchaseOrderWhere(context), purchaseOrderViewWhere[query.view ?? 'all']],
+      ...(query.search
+        ? {
+            OR: [
+              { reference: contains },
+              { supplier: { OR: [{ name: contains }, { code: contains }] } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.purchaseOrder.findMany({
+        where,
+        select: {
+          id: true,
+          reference: true,
+          status: true,
+          approvalStatus: true,
+          currencyCode: true,
+          grandTotalMinor: true,
+          createdAt: true,
+          supplier: { select: { id: true, name: true } },
+          warehouse: { select: { id: true, name: true } },
+        },
+        // The id keeps the order steady when two records share a time.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.purchaseOrder.count({ where }),
+    ]);
+
+    return paginatedResponse(items, pagination, total);
   }
 
   async getOrder(context: TenantContext, orderId: string) {

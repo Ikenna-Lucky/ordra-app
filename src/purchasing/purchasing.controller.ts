@@ -14,6 +14,7 @@ import { PurchasingReportQueryDto } from './dto/purchasing-report-query.dto';
 import { ReceivePurchaseOrderDto } from './dto/receive-purchase-order.dto';
 import { RecordSupplierPaymentDto } from './dto/record-supplier-payment.dto';
 import { UpdatePurchaseOrderDto } from './dto/update-purchase-order.dto';
+import { SearchPurchaseOrdersQueryDto } from './dto/search-purchase-orders-query.dto';
 import { PurchasingService } from './purchasing.service';
 
 @UseGuards(AccessGuard)
@@ -43,6 +44,13 @@ export class PurchasingController {
   @RequirePermission('purchasing.orders.read')
   listOrders(@Req() request: Request) {
     return this.purchasing.listOrders(tenantContextFromRequest(request));
+  }
+
+  // Keep this above orders/:orderId, or "search" is read as an order id.
+  @Get('orders/search')
+  @RequirePermission('purchasing.orders.read')
+  searchOrders(@Req() request: Request, @Query() query: SearchPurchaseOrdersQueryDto) {
+    return this.purchasing.searchOrders(tenantContextFromRequest(request), query);
   }
 
   @Get('orders/:orderId')

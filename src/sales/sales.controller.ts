@@ -16,6 +16,7 @@ import { ReceiveCustomerReturnDto } from './dto/receive-customer-return.dto';
 import { RecordInvoicePaymentDto } from './dto/record-invoice-payment.dto';
 import { SalesReportQueryDto } from './dto/sales-report-query.dto';
 import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
+import { SearchSalesOrdersQueryDto } from './dto/search-sales-orders-query.dto';
 import { SalesService } from './sales.service';
 
 @UseGuards(AccessGuard)
@@ -51,6 +52,13 @@ export class SalesController {
   @RequirePermission('sales.orders.read')
   listOrders(@Req() request: Request) {
     return this.sales.listOrders(tenantContextFromRequest(request));
+  }
+
+  // Keep this above orders/:orderId, or "search" is read as an order id.
+  @Get('orders/search')
+  @RequirePermission('sales.orders.read')
+  searchOrders(@Req() request: Request, @Query() query: SearchSalesOrdersQueryDto) {
+    return this.sales.searchOrders(tenantContextFromRequest(request), query);
   }
 
   @Get('orders/:orderId')

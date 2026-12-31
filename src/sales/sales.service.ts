@@ -1,5 +1,7 @@
 import { CancelOrderDto } from '../common/dto/cancel-order.dto';
 import { ReversePaymentDto } from '../common/dto/reverse-payment.dto';
+import { paginatedResponse, paginationFromQuery } from '../common/pagination';
+import { SalesOrderView, SearchSalesOrdersQueryDto } from './dto/search-sales-orders-query.dto';
 import {
   allocateMinorAmount,
   assertMoneyMinor,
@@ -70,6 +72,34 @@ import { UpdateSalesOrderDto } from './dto/update-sales-order.dto';
 // A fully credited invoice was posted first, so it still counts as a sale.
 const postedInvoices = [InvoiceStatus.POSTED, InvoiceStatus.CREDITED];
 
+// What each tab on the sales orders page shows.
+const salesOrderViewWhere: Record<SalesOrderView, Prisma.SalesOrderWhereInput> = {
+  all: {},
+  approve: { status: SalesOrderStatus.AWAITING_APPROVAL },
+  reserve: {
+    status: SalesOrderStatus.APPROVED,
+    reservationStatus: {
+      in: [
+        SalesOrderReservationStatus.NOT_RESERVED,
+        SalesOrderReservationStatus.SHORTAGE,
+        SalesOrderReservationStatus.PARTIALLY_RESERVED,
+      ],
+    },
+  },
+  dispatch: {
+    status: { in: [SalesOrderStatus.APPROVED, SalesOrderStatus.PARTIALLY_FULFILLED] },
+    reservationStatus: SalesOrderReservationStatus.RESERVED,
+  },
+  invoice: {
+    dispatches: {
+      some: { OR: [{ invoices: { none: {} } }, { invoices: { some: { status: 'DRAFT' } } }] },
+    },
+  },
+  payment: {
+    invoices: { some: { status: { in: postedInvoices }, outstandingMinor: { gt: 0 } } },
+  },
+};
+
 type SalesOrderLineInput = CreateSalesOrderLineDto;
 type ReservationShortage = {
   salesOrderLineId: string;
@@ -112,6 +142,64 @@ export class SalesService {
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async searchOrders(context: TenantContext, query: SearchSalesOrdersQueryDto) {
+    const pagination = paginationFromQuery(query);
+    const contains = { contains: query.search, mode: Prisma.QueryMode.insensitive };
+    const where: Prisma.SalesOrderWhereInput = {
+      tenantId: context.tenantId,
+      AND: [salesOrderWhere(context), salesOrderViewWhere[query.view ?? 'all']],
+      ...(query.search
+        ? {
+            OR: [
+              { reference: contains },
+              { customer: { OR: [{ name: contains }, { code: contains }] } },
+            ],
+          }
+        : {}),
+    };
+    const countView = (view: SalesOrderView) =>
+      this.prisma.salesOrder.count({
+        where: {
+          tenantId: context.tenantId,
+          AND: [salesOrderWhere(context), salesOrderViewWhere[view]],
+        },
+      });
+
+    const [items, total, all, approve, reserve, dispatch, invoice, payment] = await Promise.all([
+      this.prisma.salesOrder.findMany({
+        where,
+        select: {
+          id: true,
+          reference: true,
+          status: true,
+          approvalStatus: true,
+          reservationStatus: true,
+          currencyCode: true,
+          grandTotalMinor: true,
+          createdAt: true,
+          customer: { select: { id: true, name: true } },
+          warehouse: { select: { id: true, name: true } },
+        },
+        // The id keeps the order steady when two records share a time.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      this.prisma.salesOrder.count({ where }),
+      countView('all'),
+      countView('approve'),
+      countView('reserve'),
+      countView('dispatch'),
+      countView('invoice'),
+      countView('payment'),
+    ]);
+
+    return {
+      ...paginatedResponse(items, pagination, total),
+      counts: { all, approve, reserve, dispatch, invoice, payment },
+    };
   }
 
   async getOrder(context: TenantContext, orderId: string) {
